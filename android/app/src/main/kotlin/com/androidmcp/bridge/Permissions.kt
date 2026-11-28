@@ -1,11 +1,14 @@
 package com.androidmcp.bridge
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,6 +29,12 @@ import org.json.JSONObject
 object Permissions {
     const val ACCESSIBILITY = "accessibility"
     const val SCREENSHOT = "screenshot"
+    const val APP_LIST = "app_list"
+    const val FILE_ACCESS = "file_access"
+    const val USAGE_STATS = "usage_stats"
+    const val INSTALL_PACKAGES = "install_packages"
+    const val DND = "do_not_disturb"
+    const val SMS = "sms"
     const val POST_NOTIFICATIONS = "post_notifications"
     const val BATTERY = "battery_optimization"
     const val NOTIFICATION_LISTENER = "notification_listener"
@@ -35,11 +44,16 @@ object Permissions {
     const val DEVELOPER_OPTIONS = "developer_options"
     const val ADB_PAIRING = "adb_pairing"
 
+    /** 小米「获取应用列表」运行时权限，仅 MIUI 13+/HyperOS 存在。 */
+    private const val MIUI_APP_LIST_PERMISSION = "com.android.permission.GET_INSTALLED_APPS"
+    private const val MIUI_PERMISSION_OWNER = "com.lbe.security.miui"
+
     const val GATE_OPEN = "open"
     const val GATE_LOCKED = "locked"
 
     private val ALL = arrayOf(
-        ACCESSIBILITY, SCREENSHOT, POST_NOTIFICATIONS, BATTERY,
+        ACCESSIBILITY, SCREENSHOT, APP_LIST, FILE_ACCESS, USAGE_STATS, INSTALL_PACKAGES, DND, SMS,
+        POST_NOTIFICATIONS, BATTERY,
         NOTIFICATION_LISTENER, OVERLAY, AUDIO_MUTE,
         ADB_WIRELESS, DEVELOPER_OPTIONS, ADB_PAIRING,
     )
@@ -56,9 +70,13 @@ object Permissions {
 
     fun how(permission: String): String = when (permission) {
         ACCESSIBILITY, NOTIFICATION_LISTENER, OVERLAY -> "manual"
+        FILE_ACCESS, USAGE_STATS, INSTALL_PACKAGES, DND -> "manual"
+        SMS -> "system_dialog"
         POST_NOTIFICATIONS, BATTERY -> "system_dialog"
         // 截屏跟着无障碍服务走，不需要单独申请。
         SCREENSHOT -> "none"
+        // 原生靠 QUERY_ALL_PACKAGES 安装即得；小米另有一层运行时权限，见 [appListPermission]。
+        APP_LIST -> "automatic"
         AUDIO_MUTE -> "automatic"
         ADB_WIRELESS, DEVELOPER_OPTIONS, ADB_PAIRING -> "manual"
         else -> "none"
@@ -67,6 +85,12 @@ object Permissions {
     fun label(permission: String): String = when (permission) {
         ACCESSIBILITY -> "无障碍服务"
         SCREENSHOT -> "截屏"
+        APP_LIST -> "读取应用列表"
+        FILE_ACCESS -> "文件存储访问"
+        USAGE_STATS -> "使用情况访问"
+        INSTALL_PACKAGES -> "安装应用"
+        DND -> "勿扰模式"
+        SMS -> "读取短信"
         POST_NOTIFICATIONS -> "显示通知"
         BATTERY -> "忽略电池优化"
         NOTIFICATION_LISTENER -> "通知使用权"
@@ -82,6 +106,12 @@ object Permissions {
     fun risk(permission: String): String = when (permission) {
         ACCESSIBILITY -> "可读取界面内容并代替你点击、滑动"
         SCREENSHOT -> "可查看你屏幕上的全部内容"
+        APP_LIST -> "可看到本机装了哪些应用（小米另需「获取应用列表」授权）"
+        FILE_ACCESS -> "可读写共享存储里的文件（截图、安装包、导出数据）"
+        USAGE_STATS -> "可查看各应用的使用时长与最近前台应用"
+        INSTALL_PACKAGES -> "可从本机文件或链接安装 APK"
+        DND -> "可开关勿扰模式，静音通知与来电响铃"
+        SMS -> "可读取短信内容（含验证码）"
         NOTIFICATION_LISTENER -> "可读取所有应用的通知内容"
         OVERLAY -> "可在其他应用之上显示窗口"
         ADB_WIRELESS -> "开启后同一局域网的电脑可调试本机"
@@ -117,6 +147,20 @@ object Permissions {
             }
             NOTIFICATION_LISTENER -> listenerEnabled(context) || NotificationRelayService.isConnected()
             OVERLAY -> Settings.canDrawOverlays(context)
+            // QUERY_ALL_PACKAGES 是安装即得的普通权限；小米另叠了一层运行时权限。
+            APP_LIST -> appListGranted(context)
+            FILE_ACCESS -> if (Build.VERSION.SDK_INT >= 30) {
+                Environment.isExternalStorageManager()
+            } else {
+                context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+            USAGE_STATS -> usageStatsEnabled(context)
+            INSTALL_PACKAGES -> context.packageManager.canRequestPackageInstalls()
+            DND -> notificationPolicyEnabled(context)
+            SMS ->
+                context.checkSelfPermission(Manifest.permission.READ_SMS) ==
+                    PackageManager.PERMISSION_GRANTED
             AUDIO_MUTE ->
                 context.checkSelfPermission(Manifest.permission.MODIFY_AUDIO_SETTINGS) ==
                     PackageManager.PERMISSION_GRANTED
@@ -133,6 +177,45 @@ object Permissions {
         if (Build.VERSION.SDK_INT < 24) return true
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         return manager?.areNotificationsEnabled() == true
+    }
+
+    /** 使用情况的授权在 AppOps 里，不在运行时权限清单里。 */
+    private fun usageStatsEnabled(context: Context): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        return try {
+            val mode = appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName,
+            )
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (ignored: Exception) {
+            false
+        }
+    }
+
+    private fun notificationPolicyEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        return manager?.isNotificationPolicyAccessGranted == true
+    }
+
+    /**
+     * 小米（MIUI 13+/HyperOS）在 [APP_LIST] 上叠的一层运行时权限：系统里叫「获取应用列表」，
+     * 定义在 com.lbe.security.miui 里。没授权时 `getInstalledApplications` 只返回调用方自己，
+     * 表现为 `/v1/apps` 永远 count=1。
+     *
+     * 返回 null 表示这台机器没这层管控（非小米 / 老版本），此时 QUERY_ALL_PACKAGES 就是全部。
+     */
+    fun appListPermission(context: Context): String? = try {
+        val info = context.packageManager.getPermissionInfo(MIUI_APP_LIST_PERMISSION, 0)
+        if (info.packageName == MIUI_PERMISSION_OWNER) MIUI_APP_LIST_PERMISSION else null
+    } catch (ignored: Exception) {
+        null
+    }
+
+    private fun appListGranted(context: Context): Boolean {
+        val permission = appListPermission(context) ?: return true
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun listenerEnabled(context: Context): Boolean = try {

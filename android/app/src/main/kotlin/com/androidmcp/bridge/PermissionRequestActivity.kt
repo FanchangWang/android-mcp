@@ -121,6 +121,32 @@ class PermissionRequestActivity : ComponentActivity() {
             advance()
         }
 
+    /** 短信是运行时权限（READ_SMS），只能走系统弹框。 */
+    private val smsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (finished) return@registerForActivityResult
+            addResult(
+                Permissions.SMS,
+                if (granted) "granted" else "denied_system",
+                if (granted) "" else "系统弹框被拒绝",
+            )
+            cursor++
+            advance()
+        }
+
+    /** 小米的「获取应用列表」也是运行时权限，系统弹框和 READ_SMS 同一套流程。 */
+    private val appListLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (finished) return@registerForActivityResult
+            addResult(
+                Permissions.APP_LIST,
+                if (granted) "granted" else "denied_system",
+                if (granted) "" else "系统弹框被拒绝；应用清单只会剩自己",
+            )
+            cursor++
+            advance()
+        }
+
     private val batteryLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             if (finished) return@registerForActivityResult
@@ -235,6 +261,29 @@ class PermissionRequestActivity : ComponentActivity() {
                     cursor++
                 }
 
+                Permissions.APP_LIST -> {
+                    val miui = Permissions.appListPermission(this)
+                    if (miui == null) {
+                        addResult(permission, "granted", "安装即得（QUERY_ALL_PACKAGES）")
+                        cursor++
+                    } else {
+                        appListLauncher.launch(miui)
+                        return
+                    }
+                }
+
+                Permissions.SMS -> {
+                    smsLauncher.launch(android.Manifest.permission.READ_SMS)
+                    return
+                }
+
+                Permissions.FILE_ACCESS, Permissions.USAGE_STATS,
+                Permissions.INSTALL_PACKAGES, Permissions.DND,
+                -> {
+                    waitForManual(permission, intentFor(permission))
+                    return
+                }
+
                 Permissions.AUDIO_MUTE -> {
                     addResult(permission, "granted", "安装即得")
                     cursor++
@@ -277,6 +326,22 @@ class PermissionRequestActivity : ComponentActivity() {
 
         Permissions.OVERLAY ->
             Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+
+        Permissions.FILE_ACCESS -> if (Build.VERSION.SDK_INT >= 30) {
+            Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName"),
+            )
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        }
+
+        Permissions.USAGE_STATS -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+
+        Permissions.INSTALL_PACKAGES ->
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+
+        Permissions.DND -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
 
         else -> Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
     }

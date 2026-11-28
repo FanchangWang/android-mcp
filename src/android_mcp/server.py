@@ -293,9 +293,12 @@ def android_scroll(direction: str = "up", fraction: float = 0.6, package: str | 
 
 
 # ------------------------------------------------------------------ apps
-@server.tool(description="List installed packages (third-party by default).", structured_output=False)
-def android_app_list(include_system: bool = False) -> Any:
-    return _call("app_list", include_system=include_system)
+@server.tool(
+    description="List apps. ADB returns package names; the accessibility bridge returns labels plus launchable components (desktop apps by default, query filters by label/package).",
+    structured_output=False,
+)
+def android_app_list(include_system: bool = False, query: str | None = None) -> Any:
+    return _call("app_list", include_system=include_system, query=query)
 
 
 @server.tool(description="Version, target SDK, installer, code path and granted permissions of a package.", structured_output=False)
@@ -304,7 +307,7 @@ def android_app_info(package: str) -> Any:
 
 
 @server.tool(
-    description="Bring an app to the foreground through the selected channel. action/data let it deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>.",
+    description="Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>.",
     structured_output=False,
 )
 def android_app_launch(
@@ -317,7 +320,10 @@ def android_app_launch(
     return _call("app_launch", package=package, activity=component or activity, action=action, data=data)
 
 
-@server.tool(description="Force-stop an app (ADB only).", structured_output=False)
+@server.tool(
+    description="Stop an app. ADB force-stops the package; the accessibility bridge only kills background processes, so send key=home first.",
+    structured_output=False,
+)
 def android_app_stop(package: str) -> Any:
     return _call("app_stop", package=package)
 

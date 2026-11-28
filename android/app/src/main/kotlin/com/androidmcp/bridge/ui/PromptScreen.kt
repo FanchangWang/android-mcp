@@ -167,6 +167,14 @@ private fun hintFor(item: PromptItem): String = when {
         "同意后会自动跳到「无线调试」，替你点开配对码弹窗并读出 6 位码，交回电脑完成配对。"
     item.id == Permissions.ADB_WIRELESS ->
         "同意后会自动跳到「无线调试」并替你打开开关，随后回读系统状态确认。"
+    // 小米会在同意后追加一次「获取应用列表」系统弹框；其他机型同意即生效。
+    item.id == Permissions.APP_LIST ->
+        "同意后会再弹一次系统权限框（小米/HyperOS 才有），选「始终允许」；其他机型同意即生效。"
+    // 小米把未知来源落到应用列表，还要过一层「危险」说明页才能拨动开关。
+    item.id == Permissions.INSTALL_PACKAGES ->
+        "同意后跳到「安装未知应用」：在列表里先点本应用，再勾「我已知晓」+ 点「确定」，开关才会打开；返回时自动判定。"
+    item.id == Permissions.USAGE_STATS ->
+        "同意后跳到「使用情况访问权限」：打开开关时小米会先弹「危险」说明，勾「我已知晓」+ 点「确定」；返回时自动判定。"
     else -> when (Permissions.how(item.id)) {
         "manual" -> "同意后会跳到系统设置，返回时自动判定结果。"
         "system_dialog" -> "同意后会弹出系统权限框，选“允许”即可。"

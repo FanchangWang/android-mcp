@@ -78,6 +78,8 @@ android_wait_for(package="com.example.app", timeout=8)
 android_ui_dump()
 ```
 
+小米/HyperOS 上首次用包名拉起别的 App，ROM 会叠一个「启动应用：AndroidMcpBridge 想要打开 X，是否允许」确认框，这一步自动化点不掉时：截图确认 → 点「始终允许」（约 `(768,2174)` @1080×2400）→ 白名单记住，同一次安装内不再弹。**桥 APK 重装后白名单失效，会再弹一次**。
+
 **按文字点按钮（跨版本稳妥写法）**
 
 ```

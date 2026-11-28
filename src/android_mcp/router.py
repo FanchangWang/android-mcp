@@ -838,10 +838,47 @@ class Router:
         raise McpError(Reason.UNSUPPORTED, "direction must be up or down")
 
     # ================================================================ apps
-    def app_list(self, include_system: bool = False) -> dict[str, Any]:
-        channel = self.adb_channel()
-        packages = channel.app_list(include_system)
-        return ok(channel="adb", count=len(packages), packages=packages)
+    def app_list(self, include_system: bool = False, query: str | None = None) -> dict[str, Any]:
+        """ADB 给包名列表；无障碍通道给 label + 启动组件（可只查桌面应用）。
+
+        `query` 按名字找应用时优先走桥：adb 的 `pm list packages` 只有包名，
+        拿「抖音」这样的中文名去匹配包名永远是 0 条。
+        """
+        state = self.state()
+        bridge_ready = (state.get("a11y") or {}).get("available") and self.bridge is not None
+        if query and bridge_ready:
+            result = self.bridge.apps(include_system=True, query=query)
+            return ok(
+                channel="a11y",
+                mode=result.get("mode"),
+                count=int(result.get("count") or 0),
+                apps=result.get("items") or [],
+            )
+        if (state.get("adb") or {}).get("available"):
+            packages = self.adb_channel().app_list(include_system)
+            if query:
+                needle = query.lower()
+                packages = [item for item in packages if needle in item.lower()]
+                return ok(
+                    channel="adb",
+                    count=len(packages),
+                    packages=packages,
+                    note="adb 只能按包名过滤；要按应用名查请走无障碍通道",
+                )
+            return ok(channel="adb", count=len(packages), packages=packages)
+        if bridge_ready:
+            result = self.bridge.apps(include_system=include_system, query=query)
+            return ok(
+                channel="a11y",
+                mode=result.get("mode"),
+                count=int(result.get("count") or 0),
+                apps=result.get("items") or [],
+            )
+        raise McpError(
+            Reason.DEVICE_OFFLINE,
+            "no channel to list apps",
+            next_action="enable adb, or start the accessibility bridge on the phone",
+        )
 
     def app_info(self, package: str) -> dict[str, Any]:
         return ok(channel="adb", info=self.adb_channel().app_info(package))
@@ -866,10 +903,19 @@ class Router:
 
     def app_stop(self, package: str) -> dict[str, Any]:
         self._guard(package)
-        if not (self.state().get("adb") or {}).get("available"):
-            raise McpError(Reason.ADB_REQUIRED, "force-stop is ADB-only", next_action="enable adb for this step")
-        output = self.adb_channel().stop(package)
-        return ok(channel="adb", package=package, detail=output)
+        state = self.state()
+        if (state.get("adb") or {}).get("available"):
+            output = self.adb_channel().stop(package)
+            return ok(channel="adb", package=package, detail=output)
+        # 无障碍通道只能杀后台进程：调用方先 key=home 回桌面，再发 stop。
+        if (state.get("a11y") or {}).get("available") and self.bridge is not None:
+            detail = self.bridge.app_stop(package)
+            return ok(channel="a11y", package=package, detail=detail)
+        raise McpError(
+            Reason.DEVICE_OFFLINE,
+            "no channel to force-stop an app",
+            next_action="enable adb for a real force-stop, or use the bridge for background cleanup",
+        )
 
     def app_install(self, apk_path: str) -> dict[str, Any]:
         return ok(channel="adb", detail=self.adb_channel().install(apk_path))

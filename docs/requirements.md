@@ -113,7 +113,9 @@ MCP 侧维护一份本地 profile 库（`~/.android-mcp/profiles/<package>.json`
 | GET | `/v1/screenshot.png?max=1080` | PNG，带 `secure=true` 标记 |
 | POST | `/v1/gesture` | `{strokes:[{points:[...],duration}]}` |
 | POST | `/v1/tap` `/v1/text` `/v1/key` | 语义化输入 |
-| POST | `/v1/app/launch` | 包名/组件/extra |
+| POST | `/v1/launch` | 包名/组件/action/data；只给包名时自动解析候选组件 |
+| GET | `/v1/apps?q=&all=1&include_system=1` | 应用清单：label + 启动组件（`all=1` 列全部已安装包） |
+| POST | `/v1/appstop` | 杀后台进程（`KILL_BACKGROUND_PROCESSES`，不依赖 ADB） |
 | GET | `/v1/notifications?since=` | 通知增量 |
 | GET | `/v1/events` | SSE：前台应用、通知、无障碍断开 |
 | POST | `/v1/settings/adb` | 可选，切换调试开关 |
@@ -319,6 +321,12 @@ android-mcp/
 | `notification_listener` | 可选 | 手动跳设置页 | 通知监听服务只能由用户在设置里勾选 |
 | `overlay` | 可选 | 手动跳设置页 | 同时是"App 在后台时仍能弹出审批框"的前提（BAL 例外） |
 | `audio_mute` | 可选 | 安装即得 | `MODIFY_AUDIO_SETTINGS` 普通权限 |
+| `app_list` | 可选 | 安装即得 | `QUERY_ALL_PACKAGES`（Android 11+ 包可见性）+ `<queries>`；列出桌面应用、label、启动组件 |
+| `file_access` | 可选 | 手动跳设置页 | `MANAGE_EXTERNAL_STORAGE`（Android 11+「所有文件访问」），旧系统用 `READ_EXTERNAL_STORAGE`；读写共享存储 |
+| `usage_stats` | 可选 | 手动跳设置页 | `PACKAGE_USAGE_STATS` 走 AppOps，`ACTION_USAGE_ACCESS_SETTINGS` |
+| `install_packages` | 可选 | 手动跳设置页 | `REQUEST_INSTALL_PACKAGES` + `ACTION_MANAGE_UNKNOWN_APP_SOURCES`；无 ADB 也能装 APK，仍需系统确认框 |
+| `do_not_disturb` | 可选 | 手动跳设置页 | `ACCESS_NOTIFICATION_POLICY` + `ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS` |
+| `sms` | 可选 | 运行时弹框 | `READ_SMS`，用于登录验证码 |
 | `adb_wireless` / `developer_options` | 引导 | 手动跳开发者选项页 | 打开调试开关需要 `WRITE_SECURE_SETTINGS`，非 root 普通 App 做不到；桥只回读 `adb_wifi_enabled` / `development_settings_enabled` |
 | `adb_pairing` | 引导 | 暂不支持 | 代读系统配对码依赖中文文案节点，未实测，先标 unsupported |
 
@@ -498,6 +506,75 @@ APK 原先 11 个 Java 类（`Permissions`、`Prefs`、`UiTree`、`AudioControl`
 
 细节与风险清单见 `docs/distribution.md`。
 
+## 15. 应用清单与权限扩展（2026-11-28）
+
+起因：真机用纯 APK 通道跑「抖音商城」任务时 adb 被刻意断开，`android_app_list` 直接失明，`/v1/launch` 对 `com.ss.android.ugc.livelite` 报 `unsupported`，最后只能翻桌面、走全局搜索找「前往」才把 App 打开。用户点明「这暴露了 MCP APK 缺少读取应用列表的权限」，本轮补齐，并把常见 Android 权限逐项过了一遍。
+
+### 15.1 应用清单
+
+- Manifest 声明 `QUERY_ALL_PACKAGES` 与 `<queries>`（MAIN + LAUNCHER），都是安装即得，不需要运行时弹框；
+- 新增 `Apps.kt`：`GET /v1/apps` 默认列桌面应用（`package`/`label`/`component`/`system`），`all=1` 列全部已安装包（附 `launchable`），`q=` 按 label 或包名过滤，`limit` 截断；
+- `/v1/launch` 纯包名启动改走候选链：`getLaunchIntentForPackage` → LAUNCHER 组件 → MAIN 组件 → 已导出活动（优先 Main/Home/Launcher/Splash），逐个 `startActivity`，第一个成功即返回 `component`/`attempts`/`rescued`；
+- Python 侧 `android_app_list(include_system, query)` 在 a11y 通道走 `/v1/apps`，返回 `apps[]`；`android_app_launch` 签名不变；
+- `POST /v1/appstop` 用 `KILL_BACKGROUND_PROCESSES` 杀后台进程，`android_app_stop` 不再硬性要求 adb（真停前台仍需先回桌面）。
+
+### 15.2 常见权限逐项结论
+
+| 权限 / 能力 | 用途 | 结论 |
+|---|---|---|
+| `QUERY_ALL_PACKAGES` | 应用清单、按包名找组件 | ✅ 本轮已加（`app_list`，安装即得） |
+| `REQUEST_INSTALL_PACKAGES` | 无 ADB 装 APK（仍需系统确认框） | ✅ 已加（`install_packages`） |
+| `MANAGE_EXTERNAL_STORAGE` / `READ_EXTERNAL_STORAGE`(≤32) / `READ_MEDIA_IMAGES` `READ_MEDIA_VIDEO` | 读写共享存储：存截图、导入安装包、导出数据 | ✅ 已加（`file_access`，手动「所有文件访问」） |
+| `PACKAGE_USAGE_STATS` | 使用时长 / 前台历史，验证自动化确实跑过 | ✅ 已加（`usage_stats`，AppOps 手动开关） |
+| `READ_SMS` | 登录验证码 | ✅ 已加（`sms`，运行时弹框） |
+| `ACCESS_NOTIFICATION_POLICY` | 勿扰，屏蔽通知声 | ✅ 已加（`do_not_disturb`） |
+| `KILL_BACKGROUND_PROCESSES` | 无 ADB 的情况停后台 | ✅ 已加（`/v1/appstop`） |
+| `RECEIVE_BOOT_COMPLETED` | 开机自启桥 | ⏭️ 只声明了权限，`BootReceiver` 未写；重启后仍需手动开 App 一次 |
+| `READ_LOGS` | 无 ADB 读 logcat | ❌ 签名级权限，设置里给不了，只能 `pm grant`，与本轮「adb 断开」目标冲突 |
+| `WRITE_SETTINGS` | 亮度、息屏时间 | ⏭️ 已有 `WRITE_SECURE_SETTINGS`（adb 一次性授予）覆盖息屏与常亮，不重复加 |
+| MediaProjection（`FOREGROUND_SERVICE_MEDIA_PROJECTION`） | 高频录屏 / 更快的截图 | ⏭️ 无障碍 `takeScreenshot` 已够用，每次会话授权太吵，暂不加 |
+| `RECORD_AUDIO` / `CAMERA` | 录音、拍照 | ❌ 目前没有用例 |
+| `ACCESS_FINE_LOCATION` | 地理围栏（只在某地跑） | ❌ 无用例 |
+| `READ_CONTACTS` / `READ_CALENDAR` / `READ_CALL_LOG` | 联系人、日程、通话记录 | ❌ 无用例 |
+| `GET_TASKS` / `REAL_GET_TASKS` | 最近任务列表 | ❌ Android 5.0 起弃用，无障碍事件已够 |
+| `BIND_DEVICE_ADMIN` | 程序化锁屏 | ❌ 无障碍 + 电源键已可锁 |
+| `CHANGE_WIFI_STATE` / `CHANGE_NETWORK_STATE` | 开关 Wi-Fi/移动数据 | ❌ Android 10+ 普通应用已无此能力 |
+| `BLUETOOTH_*` / `NFC` / `BODY_SENSORS` / `ACTIVITY_RECOGNITION` | — | ❌ 无用例 |
+
+结论：真正缺的只有「应用列表」；文件存储、安装、使用情况、勿扰、短信验证码属于「以后大概率用得上」，一并纳入权限模型（全部 `optional`，PC 申请才跳设置页，不阻塞启动门）。
+
+### 15.3 验证状态
+
+**编译**：`assembleDebug`、`assembleRelease` 均通过。debug 也复用 `signingConfigs.release`（见 F-33），两个包证书指纹一致，可互相覆盖安装。
+
+**真机实测（2026-11-28，Redmi K50 / Android 14，debug 包覆盖安装）**：
+
+- `/v1/apps` 第一次只返回 1 条（`com.androidmcp.bridge` 自己）：MIUI 在 `QUERY_ALL_PACKAGES` 之上还叠了一层运行时权限「获取应用列表」（`com.android.permission.GET_INSTALLED_APPS`，属主 `com.lbe.security.miui`）。Manifest 补声明 + 审批页补系统弹框后，`?all=1&limit=0` 返回 185 个包；
+- `?all=1&q=抖音` 返回 3 条（抖音、抖音插件、抖音商城），`label`/`component`/`system`/`launchable` 都对；
+- `POST /v1/launch {"package":"com.ss.android.ugc.livelite"}` 一次命中 `com.ss.android.ugc.livelite/com.ss.android.ugc.aweme.splash.SplashActivity`，直接进商城首页，`attempts` 只有 1 条、`rescued=false`；
+- 冷启动时 MIUI 会弹一次「启动应用：AndroidMcpBridge 想要打开 抖音商城，是否允许」，选「始终允许」后 `am force-stop` 再启动不再弹（白名单已记住）；
+- `/v1/appstop` 走桥返回 `{"ok":true,"scope":"background"}`，但 `pidof` 前后都是 13530——Android 14 上 `killBackgroundProcesses` 对这个 App 是空操作；同一调用走 adb 通道的 `am force-stop` 立刻生效（pid 变空）。结论：桥侧这个端点只能当「尽力而为」的清理，真停进程仍需 adb 或用户划掉最近任务；
+- `file_access`：审批页「同意」→ 跳「所有文件访问权限」→ 打开开关 → 页内 700ms 轮询判定 `granted`（note「系统设置返回：已授予」），`/v1/permissions` 同步变 true；
+- `app_list` 中文过滤此前返回 0 条，原因是 `HttpBridge.parseQuery` 没做 URL 解码（`%E6%8A%96%E9%9F%B3` 原样比对包名）；补 `URLDecoder` 后正常。
+
+- `install_packages`：审批页「同意」→ 跳「安装未知应用」→ 点本应用行 → 开关被 MIUI 拦了一层「危险」说明页（勾「我已知晓」→「确定（1）」才真正打开）→ 返回判定 `granted`；
+- `usage_stats`：跳到的是**本应用专属页**，开关同样要过「危险」页确认，`appops` 显示 `GET_USAGE_STATS: allow`，判定 `granted`；
+- `sms`：审批页「同意」后弹系统框「是否允许 AndroidMcpBridge 读取短信与彩信」（拒绝/始终允许），选始终允许后 `results=[{sms, granted}]`；
+- 连发三批时撞到限流（`rate_limited`：同 client 3 分钟 2 批），换 `client_id` 即恢复——限流行为符合设计。
+
+**16 项最终状态**：除 `adb_pairing`（需现配对新设备才走引导）外，其余 15 项全部 `granted=true`。
+
+**release 包真机验证（同日晚，release 签名版）**：
+
+- 机上原包是历史 debug 密钥签的，`pm uninstall -k` 后装 release 仍报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`（保留数据不算真卸载），只能 `pm uninstall` 全清再装——token、16 项授权、MIUI「启动应用」白名单全部重置；
+- 装完后 App 首页给出新 token（`mcp-a1e1e5b9`），PC 侧 `.env` 的 `ANDROID_BRIDGE_TOKEN` 同步更新后才通；
+- 无障碍要在系统里重新走一遍：设置 → 无障碍 → 已下载的应用 → AndroidMcpBridge → 开（MIUI 会先弹「危险」页，勾「我已知晓」+「确定」）。开完首页先显示「无障碍正在重连」，几秒后自动恢复，无需二次点击；
+- 重新授权 15 项全部通过（app_list 仍走小米系统弹框「始终允许」；install_packages / usage_stats 仍要过「危险」页；notification_listener 的开关在「设备和应用通知」二级页里，需先点应用行再拨主开关；battery_optimization 在「耗电详情」里选「无限制」）；
+- release 包能力与 debug 完全一致：`/v1/apps?all=1` 185 包、`q=抖音` 2 条、包名启动直达 `SplashActivity`、`/v1/appstop`（adb）真停、截图与 UI dump 正常；
+- `adb install -r` 双向覆盖实测：debug 覆盖 release 成功、release 再覆盖 debug 成功，token 与授权状态全程保持——签名统一目标达成。
+
+**未测**：`/v1/appstop` 在其它 App 上的效果；`RECEIVE_BOOT_COMPLETED`（`BootReceiver` 未写）；`adb_pairing` 的 release 包复测。
+
 ## 修复反馈区
 
 | 编号 | 级别 | 复核结果 | 原因 | 修复说明 |
@@ -527,3 +604,14 @@ APK 原先 11 个 Java 类（`Permissions`、`Prefs`、`UiTree`、`AudioControl`
 | F-22 | 中 | ✅ 已修 | APK 源码 Java 与 Kotlin 混用（11 个 `.java` + 11 个 `.kt`），不符合单一语言规范；源码还放在 `src/main/java` 下 | 11 个 Java 类全部改写为 Kotlin（无状态工具类用 `object`，组件类用 `companion object` 承载静态入口），源码迁到 `app/src/main/kotlin`；`HttpBridge.token` 收敛为 `private set` + `rotateToken()`。`clean assembleDebug` 通过，真机 `/v1/health`、`/v1/ui`、`/v1/permissions`、截图、权限申请接口全部复测一致 |
 | F-23 | 低 | ✅ 已修 | 仓库无 `.gitattributes`，默认换行符不受控；`docs/requirements.md`、`gradle.properties`、`build.gradle.kts`、`gradlew(.bat)` 等应为 LF 的文件实为 CRLF；`.gitignore` 覆盖不全 | 根目录 `.gitattributes` 设 `* text=auto eol=lf` 并逐类固定 LF、二进制单列；根 `.gitignore` 补齐 Python/Android/编辑器规则；`android/` 下新增独立 `.gitignore` 与 `.gitattributes`；上述 CRLF 文件及本地 `.env` 统一转 LF，全仓扫描无残留 |
 | F-24 | 中 | ✅ 已修 | `adb_wireless` 只把用户送到开发者选项列表，还需要人工滚到「无线调试」并手拨开关，与「开发者类项全自动」的决策不符 | 新增 `startWirelessFlow/pollWireless`：自动导航进「无线调试」页并代点「连接到 WLAN 后启用调试模式」，3 秒冷却防二次点击把开关关回去；`adb_enabled=0` 时不代拨直接记 `pending_manual`。实测 `pr-1-99c5a2` 4 秒 `granted`，系统值 `adb_wifi_enabled=1` 且 adb 自动重连 |
+| F-25 | 高 | ✅ 已测（真机 185 包） | adb 断开后 `android_app_list` 完全失效：桥没有列应用的端点，`getLaunchIntentForPackage` 又对快捷方式类 App 返回 null，只能翻桌面、翻应用列表、走全局搜索找「前往」，慢且容易误开别的 App | 新增 `Apps.kt` 与 `GET /v1/apps`（`QUERY_ALL_PACKAGES` + `<queries>`，安装即得）：默认列桌面应用 `package/label/component`，`all=1` 列全部已安装包，`q=` 过滤；`android_app_list(include_system, query)` 在 a11y 通道改走该端点 |
+| F-26 | 中 | ✅ 已测（一次命中 SplashActivity） | `/v1/launch` 只给包名的路径只有 `getLaunchIntentForPackage` 一条，抖音商城（`com.ss.android.ugc.livelite`）这类桌面图标是快捷方式的 App 直接 `unsupported` | 纯包名启动改走候选链：launcher intent → LAUNCHER 组件 → MAIN 组件 → 已导出活动（优先 Main/Home/Launcher/Splash），逐个 `startActivity` 试到成功，返回 `component`/`attempts`/`rescued`；显式组件启动失败时提示去 `GET /v1/apps` 查组件 |
+
+| F-27 | 中 | ✅ 已修 | 权限模型只覆盖无障碍/截屏/通知/电池/悬浮窗/静音/调试七类，文件存储、装 APK、使用情况、勿扰、短信这些「以后用得上」的能力既没声明也没纳入审批 | Manifest 补 `QUERY_ALL_PACKAGES`、`REQUEST_INSTALL_PACKAGES`、`MANAGE_EXTERNAL_STORAGE`、`READ_MEDIA_IMAGES/VIDEO`、`PACKAGE_USAGE_STATS`、`ACCESS_NOTIFICATION_POLICY`、`READ_SMS`、`KILL_BACKGROUND_PROCESSES`、`RECEIVE_BOOT_COMPLETED`；`Permissions` 增加 `app_list`/`file_access`/`usage_stats`/`install_packages`/`do_not_disturb`/`sms` 六项（含 granted 判定与设置页跳转），审批页加 `READ_SMS` 运行时弹框。`READ_LOGS`、`WRITE_SETTINGS`、MediaProjection 等逐项评估后决定不加，结论见 §15.2 |
+| F-28 | 高 | ✅ 已修 | 新 APK 装机后 `GET /v1/apps` 只返回 1 条（调用方自己），`QUERY_ALL_PACKAGES` 却是 `granted`；`appops` 里 `MIUIOP(10022)` 被 reject。MIUI 13+/HyperOS 在 `QUERY_ALL_PACKAGES` 之上又叠了一层厂商运行时权限 | Manifest 声明 `com.android.permission.GET_INSTALLED_APPS`（属主 `com.lbe.security.miui`）；`Permissions.appListPermission()` 用 `getPermissionInfo` 判断该权限是否由小米定义（非小米返回 null）、`appListGranted()` 动态判定，`app_list` 的 `how` 改运行时；审批页 `APP_LIST` 分支走系统弹框，`PromptScreen` 提示「小米会再弹一次，选始终允许」。实测弹框后 `GET_INSTALLED_APPS: granted=true`，清单从 1 条变 185 条 |
+| F-29 | 中 | ✅ 已修 | `/v1/apps?q=抖音` 恒返回 0 条（`q=livelite`、`q=com.ss.android` 正常），中文查询实际拿到的是 `%E6%8A%96%E9%9F%B3` 原文 | `HttpBridge.parseQuery` 取值后统一 `URLDecoder.decode(..., "UTF-8")`，解码失败回落原文；实测 `q=抖音` 命中 3 条 |
+| F-30 | 中 | ✅ 已测（降级记录） | `/v1/appstop` 在 a11y 通道返回 `{"ok":true}` 但进程没死（`pidof` 前后同为 13530），`killBackgroundProcesses` 在 Android 14 + MIUI 上对这个 App 无效，PC 会误以为停成功 | 端点保留为「尽力而为」并返回 `scope:background`，`android_app_stop` 在 a11y 通道的 `detail` 明确标注只清理后台、不能保证进程退出；真停走 adb `am force-stop`（已实测 pid 清空）。requirements §15.3 与 skill `channels.md` 同步口径 |
+| F-31 | 低 | ✅ 已测（含重装重置） | 包名冷启动抖音商城时 MIUI/HyperOS 2.0 叠加「启动应用」确认框（AndroidMcpBridge 想要打开 抖音商城），自动化会被卡在这一步 | 不改代码（属 ROM 管控）：选「始终允许」后进白名单，同一次安装内 `am force-stop` 再启动不再弹（已复测）。**卸载/重装会清掉白名单**，release 版首启又弹了一次；README、requirements 与 skill 都写明「首次启动目标 App 可能弹一次，重装后要再允许一次」 |
+| F-32 | 低 | ✅ 已测（补提示） | 敏感权限在 MIUI 上还有一层 ROM「危险」说明页（勾选「我已知晓」+ 倒数「确定（n）」）才真正打开开关；`ACTION_MANAGE_UNKNOWN_APP_SOURCES` 带了 `package:` 仍被 MIUI 落到应用列表，要再点本应用行 | 跳转链不改（属 ROM 交互，PC 侧轮询仍判定 `granted`）。`PromptScreen.hintFor` 给 `install_packages`（「列表里先点本应用，再勾已知晓+确定」）与 `usage_stats`（「开开关时会弹危险说明」）各加一条 MIUI 路径提示，避免用户以为跳转失败 |
+| F-33 | 高 | ✅ 已修（真机双向覆盖验证） | debug 与 release 用不同密钥，`adb install -r` 互相覆盖报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，真机联调要卸载重装——每次都丢 token、无障碍勾选和整套授权，验证成本极高 | `app/build.gradle.kts` 的 `debug` 也复用 `signingConfigs.release`，两包证书同为 `SHA-256 e958a487…`；实测 debug→release、release→debug 双向 `install -r` 都成功且数据全保留。仅「历史上用 debug 密钥签的旧装机」需要最后一次 `pm uninstall`；README 补了构建与例外说明 |
+

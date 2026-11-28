@@ -21,6 +21,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -137,6 +138,8 @@ class HttpBridge(context: Context, private val port: Int) {
             post && path == "/v1/text" -> respond(output) { text(request) }
             post && path == "/v1/key" -> respond(output) { key(request) }
             post && path == "/v1/launch" -> respond(output) { launch(request) }
+            get && path == "/v1/apps" -> respond(output) { apps(query) }
+            post && path == "/v1/appstop" -> respond(output) { appStop(request) }
             post && path == "/v1/wake" -> respond(output) { wake() }
             post && path == "/v1/keepawake" -> respond(output) { keepAwake(request) }
             post && path == "/v1/settings/adb" -> respond(output) { settings(request) }
@@ -191,6 +194,7 @@ class HttpBridge(context: Context, private val port: Int) {
             .put("model", Build.MODEL ?: "")
             .put("a11y", service != null)
             .put("takeScreenshot", service?.canTakeScreenshot() == true)
+            .put("apps", true)
             .put("notifications", NotificationRelayService.isConnected())
             .put("keepAwake", Prefs.keepAwake(context))
             .put("screen", screen)
@@ -294,35 +298,65 @@ class HttpBridge(context: Context, private val port: Int) {
         val action = body.optString("action", "").trim()
         val data = body.optString("data", "").trim()
 
-        val intent: Intent
+        // 纯包名启动：走候选解析（快捷方式类 App 没有 launcher activity 也能起来）。
         if (component.isEmpty() && action.isEmpty() && data.isEmpty()) {
-            intent = context.packageManager.getLaunchIntentForPackage(pkg)
-                ?: throw IllegalStateException("no launcher activity for $pkg")
-        } else {
-            intent = Intent()
-            if (action.isNotEmpty()) intent.action = action
-            if (data.isNotEmpty()) intent.data = Uri.parse(data)
-            if (component.isNotEmpty()) {
-                if (component.contains("/")) {
-                    val parts = component.split("/", limit = 2)
-                    var cls = parts[1]
-                    if (cls.startsWith(".")) cls = parts[0] + cls
-                    intent.setClassName(parts[0], cls)
-                } else {
-                    intent.setClassName(pkg, component)
-                }
+            return Apps.launch(context, pkg)
+        }
+
+        val intent = Intent()
+        if (action.isNotEmpty()) intent.action = action
+        if (data.isNotEmpty()) intent.data = Uri.parse(data)
+        if (component.isNotEmpty()) {
+            if (component.contains("/")) {
+                val parts = component.split("/", limit = 2)
+                var cls = parts[1]
+                if (cls.startsWith(".")) cls = parts[0] + cls
+                intent.setClassName(parts[0], cls)
             } else {
-                intent.setPackage(pkg)
+                intent.setClassName(pkg, component)
             }
+        } else {
+            intent.setPackage(pkg)
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "cannot start $component: ${error.message}; list launchable components with GET /v1/apps",
+            )
+        }
         return JSONObject()
             .put("ok", true)
             .put("package", pkg)
             .put("component", component)
             .put("action", action)
             .put("data", data)
+    }
+
+    /** GET /v1/apps?all=1&include_system=1&q=抖音&limit=50 */
+    private fun apps(query: Map<String, String>): JSONObject {
+        val all = isTruthy(query["all"])
+        val includeSystem = isTruthy(query["include_system"])
+        val search = query["q"] ?: query["query"] ?: ""
+        val limit = parseInt(query["limit"], 0)
+        return Apps.snapshot(context, all, includeSystem, search, limit)
+    }
+
+    /**
+     * 不依赖 ADB 的「停止」：只杀后台进程。前台进程 Android 不允许普通应用杀，
+     * 调用方要先 key=home 回桌面，再发这个请求。
+     */
+    private fun appStop(request: Request): JSONObject {
+        val pkg = jsonBody(request).getString("package")
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            ?: throw IllegalStateException("activity manager unavailable")
+        manager.killBackgroundProcesses(pkg)
+        return JSONObject()
+            .put("ok", true)
+            .put("package", pkg)
+            .put("scope", "background")
+            .put("note", "只杀后台进程；前台要先回桌面再调用")
     }
 
     private fun wake(): JSONObject {
@@ -517,15 +551,27 @@ class HttpBridge(context: Context, private val port: Int) {
             fallback
         }
 
+        private fun isTruthy(value: String?): Boolean =
+            value != null && (value == "1" || value.equals("true", ignoreCase = true) || value.equals("yes", ignoreCase = true))
+
         private fun parseQuery(target: String): Map<String, String> {
             val result = HashMap<String, String>()
             val question = target.indexOf('?')
             if (question < 0) return result
             for (pair in target.substring(question + 1).split("&")) {
                 val equals = pair.indexOf('=')
-                if (equals > 0) result[pair.substring(0, equals)] = pair.substring(equals + 1)
+                if (equals > 0) {
+                    result[decode(pair.substring(0, equals))] = decode(pair.substring(equals + 1))
+                }
             }
             return result
+        }
+
+        /** 客户端按 URL 规则转义过（中文、空格都可能是 %XX），这里还原再比较。 */
+        private fun decode(component: String): String = try {
+            URLDecoder.decode(component, StandardCharsets.UTF_8.name())
+        } catch (ignored: Exception) {
+            component
         }
 
         private fun pngSize(data: ByteArray): IntArray {

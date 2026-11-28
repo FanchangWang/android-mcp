@@ -8,6 +8,7 @@ after USB debugging is switched off for apps that refuse to run with it on.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 
@@ -138,6 +139,30 @@ class BridgeChannel:
 
     def notifications(self, limit: int = 20) -> dict[str, Any]:
         return self._json("GET", f"/v1/notifications?limit={int(limit)}")
+
+    def apps(
+        self,
+        include_system: bool = False,
+        query: str | None = None,
+        all_apps: bool = False,
+        limit: int = 0,
+    ) -> dict[str, Any]:
+        """应用清单：默认只列桌面能看到的 App（带 label 与启动组件）。"""
+        params: dict[str, str] = {}
+        if include_system:
+            params["include_system"] = "1"
+        if query:
+            params["q"] = query
+        if all_apps:
+            params["all"] = "1"
+        if limit:
+            params["limit"] = str(int(limit))
+        suffix = f"?{urlencode(params)}" if params else ""
+        return self._json("GET", f"/v1/apps{suffix}")
+
+    def app_stop(self, package: str) -> dict[str, Any]:
+        """只杀后台进程；前台进程普通应用无权结束，要先回桌面。"""
+        return self._post("/v1/appstop", {"package": package})
 
     def set_adb_enabled(self, enabled: bool) -> dict[str, Any]:
         return self._post("/v1/settings/adb", {"enabled": bool(enabled)})

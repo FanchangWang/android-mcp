@@ -52,6 +52,9 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // 与 release 共用同一签名（release.keystore）：debug 包能直接覆盖 release 包、反之亦然，
+            // 真机联调不必卸载重装，也不会丢无障碍勾选与 token。
+            signingConfig = signingConfigs.getByName("release")
         }
         release {
             isMinifyEnabled = false

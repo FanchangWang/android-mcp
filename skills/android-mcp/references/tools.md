@@ -28,10 +28,10 @@
 | `android_input_text` | Type text into the focused field. Non-ASCII text is routed to the accessibility channel. | `text`: str、`clear`: bool = `False`、`package`: str = `None` |
 | `android_key` | Send a key: back/home/recents/enter/delete/tab/power/wakeup or a raw keycode. | `key`: str、`package`: str = `None` |
 | `android_scroll` | Scroll the current screen up (content forward) or down. | `direction`: str = `'up'`、`fraction`: float = `0.6`、`package`: str = `None` |
-| `android_app_list` | List installed packages (third-party by default). | `include_system`: bool = `False` |
+| `android_app_list` | List apps. ADB returns package names; the accessibility bridge returns labels plus launchable components (desktop apps by default, query filters by label/package). | `include_system`: bool = `False`、`query`: str = `None` |
 | `android_app_info` | Version, target SDK, installer, code path and granted permissions of a package. | `package`: str |
-| `android_app_launch` | Bring an app to the foreground through the selected channel. action/data let it deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>. | `package`: str、`activity`: str = `None`、`action`: str = `None`、`data`: str = `None`、`component`: str = `None` |
-| `android_app_stop` | Force-stop an app (ADB only). | `package`: str |
+| `android_app_launch` | Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>. | `package`: str、`activity`: str = `None`、`action`: str = `None`、`data`: str = `None`、`component`: str = `None` |
+| `android_app_stop` | Stop an app. ADB force-stops the package; the accessibility bridge only kills background processes, so send key=home first. | `package`: str |
 | `android_app_install` | Install an APK from the host (ADB only). | `apk_path`: str |
 | `android_app_uninstall` | Uninstall a package (ADB only). | `package`: str |
 | `android_permission_grant` | Grant a runtime permission such as android.permission.WRITE_SECURE_SETTINGS (ADB only). | `package`: str、`permission`: str |
@@ -183,9 +183,9 @@ Scroll the current screen up (content forward) or down.
 
 ### `android_app_list`
 
-List installed packages (third-party by default).
+List apps. ADB returns package names; the accessibility bridge returns labels plus launchable components (desktop apps by default, query filters by label/package).
 
-参数：`include_system`: bool = `False`
+参数：`include_system`: bool = `False`、`query`: str = `None`
 
 ### `android_app_info`
 
@@ -195,13 +195,13 @@ Version, target SDK, installer, code path and granted permissions of a package.
 
 ### `android_app_launch`
 
-Bring an app to the foreground through the selected channel. action/data let it deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>.
+Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>.
 
 参数：`package`: str、`activity`: str = `None`、`action`: str = `None`、`data`: str = `None`、`component`: str = `None`
 
 ### `android_app_stop`
 
-Force-stop an app (ADB only).
+Stop an app. ADB force-stops the package; the accessibility bridge only kills background processes, so send key=home first.
 
 参数：`package`: str
 

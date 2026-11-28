@@ -6,12 +6,18 @@
 - `required`：`accessibility`。
 - `optional` / `guide`：逐项带 `granted`（是否已授予）与 `how`（怎么获得）。
 
-## 十项权限
+## 十六项权限
 
 | id | 类别 | 获取方式 | 授予后能做什么 |
 |---|---|---|---|
 | `accessibility` | required | 人工去系统设置打开（`manual`） | 桥的全部点击/读屏能力 |
 | `screenshot` | optional | 跟着无障碍服务（`none`） | 截屏 |
+| `app_list` | optional | 安装即得 `QUERY_ALL_PACKAGES`；MIUI 13/HyperOS 另需系统弹框授「获取应用列表」（`com.android.permission.GET_INSTALLED_APPS`，选「始终允许」） | 列应用与启动组件（`/v1/apps`），纯 a11y 也能按包名拉起 App。只给第一层时只能看到本 App 自己 |
+| `file_access` | optional | 人工开「所有文件访问」（`manual`） | 读写共享存储里的截图、安装包、导出数据 |
+| `usage_stats` | optional | 人工开「使用情况访问」（`manual`） | 看应用使用时长与前台历史 |
+| `install_packages` | optional | 人工开「安装未知应用」（`manual`） | 无 ADB 也能装 APK（仍需系统确认框） |
+| `do_not_disturb` | optional | 人工开「勿扰模式访问」（`manual`） | 开关勿扰，屏蔽通知声 |
+| `sms` | optional | 系统运行时弹框（`system_dialog`） | 读短信验证码 |
 | `post_notifications` | optional | 系统运行时弹框（`system_dialog`） | 前台服务通知可见 |
 | `battery_optimization` | optional | 系统弹框（`system_dialog`） | 后台不被杀 |
 | `notification_listener` | optional | 人工开「通知使用权」（`manual`） | 读结构化通知 |

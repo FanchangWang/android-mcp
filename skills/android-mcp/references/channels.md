@@ -17,7 +17,9 @@
 | 输入中文等非 ASCII | ⚠️ | ✅ | adb 的 `input text` 只吃 ASCII，router 会自动改走 a11y |
 | 多指手势 | ⚠️ 降级 | ✅ | adb 会拆成线性 swipe，并在 `warnings` 里说明 |
 | 截图 | ✅ | ✅ | 禁截页（`secure_window`）两边都拿不到 |
-| 装 / 卸载 / force-stop / logcat / shell（白名单） | ✅ | ❌ | 报 `adb_required` |
+| 装 / 卸载 / force-stop / logcat / shell（白名单） | ✅ | ❌ | a11y 只有 `/v1/appstop`（`KILL_BACKGROUND_PROCESSES`），Android 14 + MIUI 实测对目标进程无效（返回 `ok`，pid 不变）；真停必须走 adb `am force-stop` |
+| 应用清单（`android_app_list`） | ⚠️ 只能按包名过滤 | ✅ label + 启动组件 | a11y 走 `/v1/apps`（`query` 支持中文名字，`all=1` 列全部包）；**带 `query` 且有桥时优先 a11y** |
+| 按包名启动 | ✅ | ✅ | a11y 会自己解析候选组件，快捷方式类 App 也能起来；MIUI 首次会弹「启动应用」确认框，选「始终允许」后不再弹 |
 | `WRITE_SECURE_SETTINGS` 授权 | ✅ | ❌ | `android_permission_grant` |
 | 开关 USB 调试（`adb_enabled`） | ⚠️ 只能关 | ✅ | 桥可写 secure settings，关掉后 adb 自己回不来 |
 | 通知列表 | 文本 | ✅ 结构化 | 要字段（包名、时间、标题）用 a11y |
@@ -31,6 +33,8 @@
 1. 有 profile 且 profile 的 `channel` 不是 `auto` → 按 profile。
 2. 该操作只有一条通道能做 → 直接选那条，另一条不可用时报 `adb_required` / `a11y_required`。
 3. 两条都能做 → 优先 `adb`（延迟低），adb 不可用降级到 `a11y`。
+
+例外：`android_app_list` 带 `query` 时不按上面的顺序——adb 只能匹配包名（返回里会带 `note`），标签匹配只有桥能做，所以有 `query` 且桥可用时走 a11y。按包名查用 adb 更快。
 
 profile 里的 `adb_policy` / `a11y_policy` 取值 `allowed | forbidden | unknown`：
 

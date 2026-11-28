@@ -147,6 +147,12 @@ adb shell pm grant com.androidmcp.bridge android.permission.WRITE_SECURE_SETTING
 | `battery_optimization` | 可选 | `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 确认框（MIUI/HyperOS 会跳到厂商「耗电详情」页——选「无限制」） |
 | `notification_listener` | 可选 | 手动：通知使用权页面 |
 | `overlay` | 可选 | 手动：`ACTION_MANAGE_OVERLAY_PERMISSION` |
+| `app_list` | 可选 | 两层授权：manifest 的 `QUERY_ALL_PACKAGES`（安装即得）+ MIUI 13/HyperOS 另需的「获取应用列表」（`com.android.permission.GET_INSTALLED_APPS`，由系统弹框申请，选「始终允许」）。只给第一层时 `GET /v1/apps` 只能看到调用方自己 |
+| `file_access` | 可选 | 手动：`ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`（Android 11+，读写共享存储） |
+| `usage_stats` | 可选 | 手动：`ACTION_USAGE_ACCESS_SETTINGS`（使用情况访问，可看前台历史） |
+| `install_packages` | 可选 | 手动：`ACTION_MANAGE_UNKNOWN_APP_SOURCES`（无 ADB 也能装 APK，仍需系统确认框） |
+| `do_not_disturb` | 可选 | 手动：`ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS` |
+| `sms` | 可选 | 运行时弹框（`READ_SMS`），用于读验证码 |
 | `audio_mute` | 可选 | 普通权限，随 APK 安装生效 |
 | `adb_wireless`、`developer_options` | 引导 | 用户点同意后，APK 自动跳到「无线调试」页并代拨开关（回读 `adb_wifi_enabled` 确认）；`developer_options` 只送到开发者选项总列表，开关仍需人手拨 |
 | `adb_pairing` | 引导 | 用户点同意后，APK 自动跳到「无线调试」代点「使用配对码配对设备」，读出 6 位码与配对端口回传 PC，由 PC 执行 `adb pair`（PC 侧自动执行待接入，目前读到码返回 `state=pair_code`） |
@@ -218,6 +224,10 @@ POST /v1/permission/status {"request_id":"pr-…"}
 
 `android_app_launch` 接受 `package`，可选 `activity`（`<pkg>/<activity>`）、`action`、`data`。给出 `action` + `data` 时走深链而不是启动图标，例如 `android.intent.action.VIEW` 配应用自己的 `scheme://…`；ADB 通道与桥（`/v1/launch`）都支持，所以快捷方式和桌面小部件的 intent 都能复现，不用回主屏。
 
+只给 `package` 时，桥会自己解析候选组件：`getLaunchIntentForPackage` → LAUNCHER 组件 → MAIN 组件 → 已导出活动（优先名字含 Main/Home/Launcher/Splash），逐个试到成功为止，返回 `component`、`attempts`、`rescued`。国内不少 App（比如抖音商城的 `com.ss.android.ugc.livelite`）桌面图标是快捷方式、`getLaunchIntentForPackage` 返回 null，就靠这条兜底链起来。
+
+`android_app_list(include_system, query)` 两条通道都给，但形状不同：ADB 只能按包名过滤（结果带 `note` 说明）；无障碍通道返回应用的 `package/label/component`（`GET /v1/apps`，`query` 支持中文名字过滤，`all=1` 列全部已安装包），所以**带 `query` 时优先走无障碍通道**。`android_app_stop` 在无障碍通道只能尽力清理后台（`KILL_BACKGROUND_PROCESSES`，Android 14 + MIUI 实测对本 App 进程无效、返回 `ok` 但 pid 不变），要真停请走 ADB 的 `am force-stop` 或先 `android_key("home")` 再停。包名冷启动别的 App 时 MIUI 会弹一次「启动应用」确认框，选「始终允许」后不再弹。
+
 所有工具返回同一种信封，调用方可以机械地决定重试、换通道还是停下：
 
 ```json
@@ -263,6 +273,21 @@ git tag v1.0.0 && git push origin v1.0.0
 签名材料：`android/app/release.keystore` 随仓库公开提交（同一签名的更新才能覆盖安装），**口令不入库**——本地放 `android/keystore.properties`（已 git 忽略），CI 侧用仓库 Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_ALIAS`。
 
 > keystore 公开不等于可签名：没有口令拿不到私钥。但口令一旦泄露，别人就能签出「看起来是同一位发布者」的 APK，所以口令只留在本地与 Secrets 里。
+
+### 本地构建：debug 与 release 同签名
+
+`android/app/build.gradle.kts` 里 `debug` 也复用 `signingConfigs.release`，所以：
+
+```
+cd android
+.\gradlew.bat assembleDebug assembleRelease
+adb install -r app\build\outputs\apk\debug\app-debug.apk      # 可覆盖已装的 release
+adb install -r app\build\outputs\apk\release\app-release.apk  # 也能覆盖已装的 debug
+```
+
+两种包证书指纹一致（`CN=android-mcp bridge`，`SHA-256 e958a487…`），覆盖安装不会丢无障碍勾选、token 和已授权状态——真机联调不用为了签名再卸载一次。
+
+例外：如果机器上装的是**历史上用 debug 密钥签的那版**（2026-11-28 之前构建的），因为签名不同，最后一次仍需 `adb uninstall com.androidmcp.bridge` 再装；此后 debug/release 就能随意互换。卸载会重置 token（要到 App 首页重新抄一份填进 `ANDROID_BRIDGE_TOKEN`）与 16 项授权状态，MIUI 的「启动应用」白名单也会失效、需要重新允许一次。
 
 ## 许可
 

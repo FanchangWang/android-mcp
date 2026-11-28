@@ -68,6 +68,17 @@ uv run python scripts/install_skill.py --link --force    # 软链回仓库，改
 
 **2026-11-28 修的一处 CI 崩溃**：`android` job 在 `:app:validateSigningDebug` 失败，报 `Keystore file not set for signing config release`。原因是 debug buildType 绑定了 release 签名，而 CI 没有 `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_PASSWORD`（这两个只在 release workflow 里注入），AGP 便认为签名配置不完整。现在 `build.gradle.kts` 先算 `hasReleaseSigning`：口令齐全（本机 `keystore.properties` 或 CI secrets）才让 debug 用 release 签名，否则回落到 Gradle 默认 debug 签名。两条路径已在本地各跑一次 `assembleDebug` 验证：无口令能编译、有口令产物证书仍是 `e958a487…dbf4b`。
 
+**Action 版本（2026-11-28 升级）**
+
+| Action | 用的版本 | 为什么停在这里 |
+|---|---|---|
+| `actions/checkout` | `v7` | 最新主版本；v6/v7 只改了凭据落盘方式与 fork PR 防护，默认用法不受影响。要求 runner ≥ 2.327.1（Node 24），GitHub 托管 runner 已满足 |
+| `actions/setup-java` | `v6` | 最新主版本；v6 移除了 Adopt 系旧分发，我们用 `temurin` 不受影响，`distribution` / `java-version` 入参未变 |
+| `gradle/actions/setup-gradle` | `v5` | **没有上 v6**：v6 把缓存拆成专有的 `gradle-actions-caching`，升级即视为接受 Gradle 商业 ToU，还移除了 configuration-cache 支持。v5 仍是 MIT + 内置缓存，且已完成 Node 24 迁移 |
+| `astral-sh/setup-uv` | `v10.4.0` | v8 起不再发布 `v10` 这类主版本 tag，只能写全版本号；v10 在 `release` / `pull_request_target` / `workflow_run` 事件下默认关缓存，我们 tag 触发属于 `push`，缓存照常，另显式 `prune-cache: true` 控制配额 |
+
+若以后决定接受 Gradle 的 ToU，可以把 `setup-gradle` 升到 `v6`，同时给 release/ci 两个 job 显式设置 `cache-disabled: true` 以绕开专有缓存组件。
+
 ## 5. 需要提醒用户的点
 
 1. **没有自动更新**。本地安装意味着用户要自己 `git pull`；可编辑安装拉完即生效，不可编辑安装要重跑 `uv tool install --force .`。

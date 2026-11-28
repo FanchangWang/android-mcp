@@ -258,6 +258,8 @@ git tag v1.0.0 && git push origin v1.0.0
 3. 不同或找不到历史 → 用 CI 里的 keystore 编译签名版，`apksigner verify` 校验通过才上传。
 4. `versionCode` 由 tag 现算（`major*10000 + minor*100 + patch`），不用手改 `build.gradle.kts`。
 
+已发布的版本在 [Releases](https://github.com/FanchangWang/android-mcp/releases) 页，每个版本带 `AndroidMcpBridge-<tag>-release.apk`、`SHA256SUMS` 与 `android-tree.sha`。
+
 签名材料：`android/app/release.keystore` 随仓库公开提交（同一签名的更新才能覆盖安装），**口令不入库**——本地放 `android/keystore.properties`（已 git 忽略），CI 侧用仓库 Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_ALIAS`。
 
 > keystore 公开不等于可签名：没有口令拿不到私钥。但口令一旦泄露，别人就能签出「看起来是同一位发布者」的 APK，所以口令只留在本地与 Secrets 里。

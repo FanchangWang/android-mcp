@@ -63,6 +63,7 @@ uv run python scripts/install_skill.py --link --force    # 软链回仓库，改
 | `v1.0.0` | 首版，签名编译 | 2 分 28 秒 | 8,374,361 字节，证书 SHA-256 `e958a487…dbf4b`，与本地 keystore 一致 |
 | `v1.0.1` | 只改 README，复用 v1.0.0 | 15 秒 | 资产名仍是 `AndroidMcpBridge-v1.0.0-release.apk`，正文写明「复用自 v1.0.0、内部版本号仍是 v1.0.0」 |
 | `v1.0.2` | `android/` 有改动（`build.gradle.kts`），签名编译 | 1 分 45 秒 | versionCode `10002`，`AndroidMcpBridge-v1.0.2-release.apk` 8,374,841 字节；同 tag 的 ci（python 9s / android 36s）也通过 |
+| `v1.0.3` | 只改 `.github/workflows/`（升级 actions），复用 v1.0.2 | 9 秒 | 资产名仍是 `AndroidMcpBridge-v1.0.2-release.apk`，正文写明复用；同 tag 的 ci（python 10s / android 32s）通过，弃用告警清零 |
 
 `.github/workflows/ci.yml`：只在打 `v*` tag（或手动 `workflow_dispatch`）时跑 `uv sync --frozen` + `gen_skill_docs.py --check` + 服务端导入 + `assembleDebug`；push 到 `main` 不再触发。首跑 2 分 5 秒通过（runner 上 platform 37 可用）。
 

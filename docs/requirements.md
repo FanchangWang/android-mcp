@@ -490,6 +490,14 @@ APK 原先 11 个 Java 类（`Permissions`、`Prefs`、`UiTree`、`AudioControl`
 - 清理历史遗留：`docs/requirements.md`（479 行）、`android/gradle.properties`、`android/local.properties`、`android/app/build.gradle.kts`、`android/gradlew`、`android/gradlew.bat` 以及本地 `.env` 均从 CRLF 转为 LF；全仓扫描确认除二进制外无 CRLF 残留。
 
 
+## 14. 分发与发布（2026-11-28）
+
+决策：不发 PyPI、不发 npm，用户 `git clone` 后用 `uv` 本地安装（`uv run android-mcp` 或 `uv tool install --editable .`）；skill 随仓库分发，默认装到 `~/.agents/skills`；keystore 入库、口令只留本地 `android/keystore.properties` 与 GitHub Secrets；tag 发布时 `android/` 子树哈希未变就复用上一 release 的 APK。
+
+落地：`skills/android-mcp/`（SKILL.md + 4 个 references，其中 `tools.md` 由 `scripts/gen_skill_docs.py` 从 40 个工具的注册表生成并在 CI `--check`）、`scripts/install_skill.py`、`android/app/build.gradle.kts` 的 `signingConfigs.release` 与 versionCode 注入、`.github/workflows/release.yml` 与 `ci.yml`。实测 `v1.0.0` 签名编译 2 分 28 秒、证书与本地 keystore 一致；`v1.0.1` 仅改文档，15 秒复用 `v1.0.0` 的 APK。
+
+细节与风险清单见 `docs/distribution.md`。
+
 ## 修复反馈区
 
 | 编号 | 级别 | 复核结果 | 原因 | 修复说明 |

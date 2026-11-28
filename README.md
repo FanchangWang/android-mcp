@@ -210,6 +210,10 @@ POST /v1/permission/status {"request_id":"pr-…"}
 
 服务端**不会**隐藏无障碍服务、也不会伪装调试状态。两条通道都被拒时如实报告 `manual`——工具不去规避应用的安全检查。
 
+Lynx / Canvas / 部分自绘页（如汽水音乐 `com.luna.music`）在无障碍树里**没有任何 text 节点**：`android_ui_dump` 能返回结构但 `text`/`desc` 全空，`android_find_nodes(text=…)`、`android_wait_for` 这类文本步骤会空跑。这类应用照样能走 `channel=a11y` 点击，但定位只能靠截图 + 坐标，脚本里不要写文本断言。
+
+长流程里用 `android_audio {"mute": true}` 静音时注意：返回的 `restore` 表示静音会在几分钟后**自动解除**（保护性恢复音量），所以每段操作前要补发一次静音，而不是只在开头按一次。
+
 ## 工具
 
 | 分组 | 工具 |

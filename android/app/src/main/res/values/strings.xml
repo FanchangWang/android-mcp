@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AndroidMcpBridge</string>
+    <string name="service_label">AndroidMcpBridge</string>
+    <string name="a11y_description">把读屏、手势和截图能力开放给局域网内的 MCP 客户端。只有你在系统设置里手动开启后才会生效。</string>
+    <string name="channel_name">桥服务</string>
+    <string name="channel_description">局域网 MCP 客户端的连接入口</string>
+    <string name="notification_title">桥服务运行中</string>
+    <string name="notification_text">端口 %1$d · 令牌见应用首页</string>
+</resources>

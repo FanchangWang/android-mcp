@@ -1,0 +1,57 @@
+# 权限模型与审批流程
+
+`android_permissions` 返回三部分：
+
+- `gate`：`open` / `locked`。`locked` 表示无障碍没开，a11y 通道整体不可用（纯 adb 任务不受影响）。
+- `required`：`accessibility`。
+- `optional` / `guide`：逐项带 `granted`（是否已授予）与 `how`（怎么获得）。
+
+## 十项权限
+
+| id | 类别 | 获取方式 | 授予后能做什么 |
+|---|---|---|---|
+| `accessibility` | required | 人工去系统设置打开（`manual`） | 桥的全部点击/读屏能力 |
+| `screenshot` | optional | 跟着无障碍服务（`none`） | 截屏 |
+| `post_notifications` | optional | 系统运行时弹框（`system_dialog`） | 前台服务通知可见 |
+| `battery_optimization` | optional | 系统弹框（`system_dialog`） | 后台不被杀 |
+| `notification_listener` | optional | 人工开「通知使用权」（`manual`） | 读结构化通知 |
+| `overlay` | optional | 人工开「悬浮窗」（`manual`） | App 在后台也能弹出审批页 |
+| `audio_mute` | optional | 随服务生效（`automatic`） | 静音媒体流（铃声/闹钟不动） |
+| `adb_wireless` | guide | 审批页自动跳「无线调试」并代拨开关 | 无线 adb 可用 |
+| `developer_options` | guide | 只把用户送到开发者选项页 | 用户自己找开关 |
+| `adb_pairing` | guide | 自动进「无线调试」→ 代点「使用配对码配对设备」→ 读 6 位码 | PC 用码执行 `adb pair` |
+
+`guide` 类不阻塞任务，`granted` 每次都按系统实时值判定。
+
+## 申请流程
+
+```
+android_permission_request(permissions=["overlay","adb_pairing"], reason="需要后台弹窗并配对无线调试")
+  → {"ok": true, "request_id": "pr-…", "accepted": true}
+android_permission_status(request_id="pr-…")
+  → pending_user → （用户点「同意」）→ finished + results[]
+```
+
+要点：
+
+- **一个审批窗列整批**，未授予项默认全勾，用户可取消；全部取消时「同意所选」置灰。
+- 返回 `accepted=false` + `code` 表示手机侧直接拒绝（限流：同 client + 同权限 60 秒 1 次，同 client 3 分钟最多 2 批）。测试时换 `client_id`。
+- `state`：`pending_user`（等用户点）/ `finished`（跑完，看 `results`）/ `aborted`（界面被关，未处理项在 `results` 里带 `aborted`）。
+- 每项结果 `state` 取值：`granted`、`denied_user`、`denied_system`、`pending_manual`（需要人再去设置里拨）、`failed_launch`、`unsupported`、`aborted`、`pair_code`（附 `pair:{host,port,code}`）。
+- 已授予的项会被跳过，全部已授予时直接 `finished`，不弹窗。
+
+## 配对码怎么用
+
+`state=pair_code` 时拿到 `pair.host` / `pair.port` / `pair.code`，在电脑上：
+
+```
+adb pair <host>:<port> <code>
+```
+
+成功标志 `Successfully paired ... [guid=…]`。配对码一次性、5 分钟有效；重复配对同一台电脑只会刷新同一条设备记录（guid 不变），不必先删旧配对。
+
+## 硬边界
+
+- 不要用 `adb shell pm grant` 去代授 `accessibility`、`overlay` 等权限——那会绕过用户确认，也让审批链路测不出来。用户必须自己点。
+- 不要让 AI 替用户勾选高风险项（悬浮窗、通知读取、电池优化）。请求里可以列，勾选留给用户。
+- `adb_enabled` 关掉后 adb 通道自己恢复不了（除非手机上还有桥且已授 `WRITE_SECURE_SETTINGS`）；关闭前先确认这台设备还有别的控制手段。

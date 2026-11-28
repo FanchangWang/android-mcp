@@ -1,0 +1,174 @@
+"""Accessibility bridge channel: HTTP client for the AndroidMcpBridge APK.
+
+The APK must be reachable on the LAN and paired with a token shown on its
+screen. This channel needs no ADB, which is the whole point: it keeps working
+after USB debugging is switched off for apps that refuse to run with it on.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from ..errors import McpError, Reason
+
+
+class BridgeChannel:
+    name = "a11y"
+
+    def __init__(self, host: str, port: int, token: str | None, timeout: float = 20) -> None:
+        self.host = host
+        self.port = port
+        self.token = token or ""
+        self.base_url = f"http://{host}:{port}"
+        self.timeout = timeout
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        self._client = httpx.Client(base_url=self.base_url, headers=headers, timeout=timeout)
+
+    def close(self) -> None:
+        self._client.close()
+
+    # ---------------------------------------------------------------- plumbing
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            response = self._client.request(method, path, **kwargs)
+        except httpx.TimeoutException:
+            raise McpError(
+                Reason.TIMEOUT,
+                f"bridge did not answer within {self.timeout}s",
+                next_action="check the phone is awake and the bridge service is running",
+                channel="a11y",
+            )
+        except httpx.HTTPError as exc:
+            raise McpError(
+                Reason.DEVICE_OFFLINE,
+                f"cannot reach bridge at {self.base_url}: {exc}",
+                next_action="run android_bridge_discover, or set ANDROID_BRIDGE_HOST/PORT",
+                channel="a11y",
+            )
+        if response.status_code == 401:
+            raise McpError(
+                Reason.UNAUTHORIZED,
+                "bridge rejected the token",
+                next_action="read the token on the phone's bridge screen and set ANDROID_BRIDGE_TOKEN",
+                channel="a11y",
+            )
+        if response.status_code >= 400:
+            detail = response.text[:400]
+            raise McpError(Reason.INTERNAL, f"bridge HTTP {response.status_code}: {detail}", channel="a11y")
+        return response
+
+    def _json(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        response = self._request(method, path, json=payload)
+        try:
+            data = response.json()
+        except Exception:
+            raise McpError(Reason.INTERNAL, "bridge returned non-JSON", channel="a11y")
+        if isinstance(data, dict) and data.get("error"):
+            raise McpError(Reason.UNSUPPORTED, str(data["error"]), channel="a11y")
+        return data
+
+    def _post(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._json("POST", path, payload or {})
+
+    # ---------------------------------------------------------------- endpoints
+    def health(self) -> dict[str, Any]:
+        return self._json("GET", "/v1/health")
+
+    def ui(self) -> dict[str, Any]:
+        return self._json("GET", "/v1/ui")
+
+    def screenshot(self) -> tuple[bytes, dict[str, Any]]:
+        response = self._request("GET", "/v1/screenshot.png")
+        data = response.content
+        if not data.startswith(b"\x89PNG"):
+            raise McpError(Reason.INTERNAL, "bridge returned non-PNG data", channel="a11y")
+        meta = {
+            "secure": response.headers.get("X-Secure", "").lower() == "true",
+            "width": int(response.headers.get("X-Width", 0) or 0),
+            "height": int(response.headers.get("X-Height", 0) or 0),
+        }
+        return data, meta
+
+    def gesture(self, strokes: list[dict[str, Any]]) -> dict[str, Any]:
+        return self._post("/v1/gesture", {"strokes": strokes})
+
+    def tap(self, x: int, y: int) -> dict[str, Any]:
+        return self._post("/v1/tap", {"x": int(x), "y": int(y)})
+
+    def long_press(self, x: int, y: int, duration_ms: int = 600) -> dict[str, Any]:
+        return self._post("/v1/longpress", {"x": int(x), "y": int(y), "duration": int(duration_ms)})
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> dict[str, Any]:
+        return self._post(
+            "/v1/swipe",
+            {"x1": int(x1), "y1": int(y1), "x2": int(x2), "y2": int(y2), "duration": int(duration_ms)},
+        )
+
+    def text(self, value: str) -> dict[str, Any]:
+        return self._post("/v1/text", {"text": value})
+
+    def key(self, key: str) -> dict[str, Any]:
+        return self._post("/v1/key", {"key": key})
+
+    def wake(self) -> dict[str, Any]:
+        return self._post("/v1/wake")
+
+    def keep_awake(self, enabled: bool = True) -> dict[str, Any]:
+        return self._post("/v1/keepawake", {"enabled": bool(enabled)})
+
+    def launch(
+        self,
+        package: str,
+        activity: str | None = None,
+        action: str | None = None,
+        data: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"package": package}
+        if activity:
+            payload["component"] = activity
+        if action:
+            payload["action"] = action
+        if data:
+            payload["data"] = data
+        return self._post("/v1/launch", payload)
+
+    def notifications(self, limit: int = 20) -> dict[str, Any]:
+        return self._json("GET", f"/v1/notifications?limit={int(limit)}")
+
+    def set_adb_enabled(self, enabled: bool) -> dict[str, Any]:
+        return self._post("/v1/settings/adb", {"enabled": bool(enabled)})
+
+    def permissions(self) -> dict[str, Any]:
+        """Full permission snapshot; never raises for a missing permission."""
+        return self._json("GET", "/v1/permissions")
+
+    def request_permission(
+        self,
+        items: list[dict[str, str]],
+        client_id: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"items": items}
+        if client_id:
+            payload["client_id"] = client_id
+        # The phone may sit on the approval screen, so the HTTP call itself is
+        # short: it only hands the batch over.
+        return self._post("/v1/permission/request", payload)
+
+    def permission_status(self, request_id: str) -> dict[str, Any]:
+        response = self._request("POST", "/v1/permission/status", json={"request_id": request_id})
+        data = response.json()
+        if not isinstance(data, dict):
+            raise McpError(Reason.INTERNAL, "bridge returned non-JSON", channel="a11y")
+        # A pending or rejected request reports ok=false with a code; that is an
+        # answer, not an error, so it is returned instead of raised.
+        return data
+
+    def audio(self, mute: bool = True) -> dict[str, Any]:
+        return self._post("/v1/audio", {"mute": bool(mute)})
+
+    def state(self) -> dict[str, Any]:
+        return self.health()

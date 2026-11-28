@@ -1,0 +1,176 @@
+name: release
+
+# 打 tag 即发布：签名编译 APK；如果 android/ 子树自上一个 release 起没有任何改动，
+# 就直接复用上一个 release 里的 APK，不重复编译。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag, version and android tree hash
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          TREE="$(git rev-parse "HEAD:android")"
+          VERSION="${TAG#v}"
+          MAJOR="$(echo "$VERSION" | cut -d. -f1)"; MAJOR="${MAJOR:-0}"
+          MINOR="$(echo "$VERSION" | cut -d. -f2)"; MINOR="${MINOR:-0}"
+          PATCH="$(echo "$VERSION" | cut -d. -f3)"; PATCH="${PATCH:-0}"
+          CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "tree=$TREE" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG tree=$TREE versionCode=$CODE"
+
+      - name: Decide whether the previous APK can be reused
+        id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TREE: ${{ steps.meta.outputs.tree }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist prev
+          PREV="$(gh release list --limit 30 --json tagName,isDraft \
+            --jq '[.[] | select(.isDraft == false) | .tagName | select(startswith("v"))] | .[0] // ""')"
+          echo "prev=${PREV}"
+          echo "reuse=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$PREV" ] || [ "$PREV" = "$TAG" ]; then
+            echo "no previous release — build from source"
+            exit 0
+          fi
+          if ! gh release view "$PREV" --json assets --jq '.assets[].name' | grep -qx 'android-tree.sha'; then
+            echo "$PREV has no android-tree.sha — build from source"
+            exit 0
+          fi
+          gh release download "$PREV" -p android-tree.sha -D prev --clobber
+          PREV_TREE="$(cat prev/android-tree.sha)"
+          echo "prev tree: $PREV_TREE"
+          echo "cur  tree: $TREE"
+          if [ "$PREV_TREE" != "$TREE" ]; then
+            echo "android/ changed since $PREV — build from source"
+            exit 0
+          fi
+          if ! gh release view "$PREV" --json assets --jq '.assets[].name' | grep -q '^AndroidMcpBridge-.*\.apk$'; then
+            echo "$PREV tree matches but has no APK — build from source"
+            exit 0
+          fi
+          gh release download "$PREV" -p 'AndroidMcpBridge-*.apk' -D dist --clobber
+          echo "reuse=true" >> "$GITHUB_OUTPUT"
+          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
+          ls -l dist
+
+      - name: Set up JDK 21
+        if: steps.decide.outputs.reuse == 'false'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        if: steps.decide.outputs.reuse == 'false'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept SDK licences and opt in to platform 37
+        if: steps.decide.outputs.reuse == 'false'
+        continue-on-error: true
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0" || true
+
+      - name: Restore keystore and build signed APK
+        if: steps.decide.outputs.reuse == 'false'
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          CODE: ${{ steps.meta.outputs.code }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_FILE: app/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_VERSION_CODE: ${{ steps.meta.outputs.code }}
+          ANDROID_VERSION_NAME: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 secret is missing" >&2
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          chmod +x android/gradlew
+          cd android
+          ./gradlew --no-daemon assembleRelease
+          cd ..
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          cp "$APK" "dist/AndroidMcpBridge-${TAG}-release.apk"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1)"
+          "$APKSIGNER" verify --print-certs "dist/AndroidMcpBridge-${TAG}-release.apk"
+          echo "reused from source" > dist/reuse.txt
+
+      - name: Collect metadata
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TREE: ${{ steps.meta.outputs.tree }}
+          CODE: ${{ steps.meta.outputs.code }}
+          REUSE: ${{ steps.decide.outputs.reuse }}
+          PREV: ${{ steps.decide.outputs.prev }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TREE" > dist/android-tree.sha
+          cd dist
+          sha256sum ./*.apk > SHA256SUMS
+          {
+            echo "## android-mcp $TAG"
+            echo
+            echo "- versionCode: $CODE"
+            echo "- android/ tree: \`$TREE\`"
+            if [ "$REUSE" = "true" ]; then
+              echo "- APK: 复用自 $PREV（\`android/\` 子树与 $PREV 完全一致，未重新编译），内部版本号仍是 $PREV 的"
+            else
+              echo "- APK: 本次由 GitHub Actions 签名编译（keystore 取自仓库，口令取自 Secrets）"
+            fi
+            echo
+            echo "### 安装"
+            echo
+            echo '```'
+            echo 'adb install -r AndroidMcpBridge-*.apk'
+            echo '```'
+            echo
+            echo "服务端从源码安装（不发 PyPI/npm）：\`git clone\` 后 \`uv sync\`，客户端用 \`uv run android-mcp\`。"
+            echo
+            echo "SHA256 见 \`SHA256SUMS\`。"
+          } > notes.md
+          ls -l
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --notes-file dist/notes.md \
+            dist/*.apk dist/android-tree.sha dist/SHA256SUMS

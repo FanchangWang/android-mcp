@@ -1,0 +1,45 @@
+# 换行符统一策略：仓库内文本文件默认 LF。
+* text=auto eol=lf
+
+# 明确按文本处理并强制 LF（避免 Windows 上被 autocrlf 改成 CRLF）
+*.kt    text eol=lf
+*.kts   text eol=lf
+*.java  text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.txt   text eol=lf
+*.json  text eol=lf
+*.xml   text eol=lf
+*.toml  text eol=lf
+*.lock  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.pro   text eol=lf
+*.properties text eol=lf
+*.gradle text eol=lf
+*.sh    text eol=lf
+*.ps1   text eol=lf
+.gitignore     text eol=lf
+.gitattributes text eol=lf
+
+# 二进制：不参与换行符转换与 diff 文本化
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.ico   binary
+*.apk   binary
+*.jar   binary
+*.aar   binary
+*.so    binary
+*.zip   binary
+*.keystore binary
+*.jks   binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+
+# 这些路径不参与语言统计，也不算「文档」
+artifacts/** linguist-documentation
+docs/**      linguist-documentation

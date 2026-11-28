@@ -1,0 +1,37 @@
+# Android 模块自己的忽略规则，配合根目录 .gitignore 使用
+# Gradle / 构建产物
+build/
+app/build/
+.gradle/
+.kotlin/
+captures/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+
+# 签名材料：keystore 本体入库（公开仓库，靠口令保护），口令文件绝不提交
+*.keystore
+*.jks
+!app/release.keystore
+keystore.properties
+key.properties
+signing.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Native / 临时
+.externalNativeBuild/
+.cxx/
+obj/
+libs/*.so.bak
+
+# 生成的资源索引
+R.txt

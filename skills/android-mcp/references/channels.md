@@ -1,0 +1,45 @@
+# 通道矩阵与 profile 策略
+
+## 两条通道
+
+| | `adb` 通道 | `a11y` 通道 |
+|---|---|---|
+| 依赖 | 电脑上的 adb + USB/无线调试 | 手机装 `AndroidMcpBridge`、无障碍已开、与电脑同局域网 |
+| 传输 | `adb shell` / `adb exec-out` | HTTP（默认 8765），Bearer token |
+| 不需要电脑 | ❌ | ✅（可跨网段只要路由通） |
+| 锁屏、应用切后台 | 仍可操作 | 受前台窗口限制 |
+
+## 能力矩阵
+
+| 能力 | adb | a11y | 说明 |
+|---|---|---|---|
+| dump / find / tap / long_press / swipe / key / scroll | ✅ | ✅ | 首选 adb，快且稳 |
+| 输入中文等非 ASCII | ⚠️ | ✅ | adb 的 `input text` 只吃 ASCII，router 会自动改走 a11y |
+| 多指手势 | ⚠️ 降级 | ✅ | adb 会拆成线性 swipe，并在 `warnings` 里说明 |
+| 截图 | ✅ | ✅ | 禁截页（`secure_window`）两边都拿不到 |
+| 装 / 卸载 / force-stop / logcat / shell（白名单） | ✅ | ❌ | 报 `adb_required` |
+| `WRITE_SECURE_SETTINGS` 授权 | ✅ | ❌ | `android_permission_grant` |
+| 开关 USB 调试（`adb_enabled`） | ⚠️ 只能关 | ✅ | 桥可写 secure settings，关掉后 adb 自己回不来 |
+| 通知列表 | 文本 | ✅ 结构化 | 要字段（包名、时间、标题）用 a11y |
+| 唤起应用 / 唤醒屏幕 / 常亮 | ✅ | ✅ | |
+| 解锁 | ✅ | ❌ | 有 PIN 仍需人 |
+
+## 路由规则
+
+`android_device_use` 不指定 `channel` 时：
+
+1. 有 profile 且 profile 的 `channel` 不是 `auto` → 按 profile。
+2. 该操作只有一条通道能做 → 直接选那条，另一条不可用时报 `adb_required` / `a11y_required`。
+3. 两条都能做 → 优先 `adb`（延迟低），adb 不可用降级到 `a11y`。
+
+profile 里的 `adb_policy` / `a11y_policy` 取值 `allowed | forbidden | unknown`：
+
+- `forbidden`：router 不会再用这条通道，命中即 `adb_forbidden_by_profile` / `a11y_forbidden_by_profile`。这是**状态冲突**信号，不是临时错误——要么改 profile，要么让设备变成 profile 期望的样子。
+- `unknown`：还没验证过，允许试探，失败后建议 `android_profile_probe` 落一个结论。
+
+## profile 的用途
+
+有些应用会对无障碍或 adb 做检测、拒绝、或干脆黑屏。`android_profile_set` 把「这个包只能/不能走哪条通道、是否禁截屏、输入方式」记下来，后续 `android_preflight(package)` 先检查前提，避免跑到一半才发现不可行。
+
+- `android_profile_probe(package)` 会实测两条通道并给出建议 profile；但**拒绝策略推断不出来**，那一条要人观察一次再手填。
+- profile 存在 `~/.android-mcp/profiles/`（可用 `ANDROID_MCP_PROFILE_DIR` 改），是 JSON。

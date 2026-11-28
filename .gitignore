@@ -1,0 +1,48 @@
+# 密钥与本机状态——绝不提交
+.env
+.env.*
+!.env.example
+*.log
+artifacts/
+.android-mcp/
+profiles/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+uv.lock.bak
+
+# Android 构建产物（详情见 android/.gitignore）
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/.idea/
+android/.kotlin/
+android/captures/
+android/key.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+# 例外：release 签名库随仓库公开，口令只在本机 keystore.properties / CI secrets
+!android/app/release.keystore
+android/keystore.properties
+android/signing.properties
+
+# 抓包 / 临时导出
+*.hprof
+*.trace
+
+# 编辑器与系统
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.iml
+*.swp

@@ -63,7 +63,9 @@ uv run python scripts/install_skill.py --link --force    # 软链回仓库，改
 | `v1.0.0` | 首版，签名编译 | 2 分 28 秒 | 8,374,361 字节，证书 SHA-256 `e958a487…dbf4b`，与本地 keystore 一致 |
 | `v1.0.1` | 只改 README，复用 v1.0.0 | 15 秒 | 资产名仍是 `AndroidMcpBridge-v1.0.0-release.apk`，正文写明「复用自 v1.0.0、内部版本号仍是 v1.0.0」 |
 
-`.github/workflows/ci.yml`：push/PR 跑 `uv sync --frozen` + `gen_skill_docs.py --check` + 服务端导入 + `assembleDebug`；首跑 2 分 5 秒通过（runner 上 platform 37 可用）。
+`.github/workflows/ci.yml`：只在打 `v*` tag（或手动 `workflow_dispatch`）时跑 `uv sync --frozen` + `gen_skill_docs.py --check` + 服务端导入 + `assembleDebug`；push 到 `main` 不再触发。首跑 2 分 5 秒通过（runner 上 platform 37 可用）。
+
+**2026-11-28 修的一处 CI 崩溃**：`android` job 在 `:app:validateSigningDebug` 失败，报 `Keystore file not set for signing config release`。原因是 debug buildType 绑定了 release 签名，而 CI 没有 `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_PASSWORD`（这两个只在 release workflow 里注入），AGP 便认为签名配置不完整。现在 `build.gradle.kts` 先算 `hasReleaseSigning`：口令齐全（本机 `keystore.properties` 或 CI secrets）才让 debug 用 release 签名，否则回落到 Gradle 默认 debug 签名。两条路径已在本地各跑一次 `assembleDebug` 验证：无口令能编译、有口令产物证书仍是 `e958a487…dbf4b`。
 
 ## 5. 需要提醒用户的点
 

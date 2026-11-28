@@ -20,6 +20,13 @@ fun signingValue(property: String, env: String, fallback: String? = null): Strin
 val injectedVersionCode = (findProperty("versionCode") as String?) ?: System.getenv("ANDROID_VERSION_CODE")
 val injectedVersionName = (findProperty("versionName") as String?) ?: System.getenv("ANDROID_VERSION_NAME")
 
+// 只有口令齐全时才认为 release 签名可用：CI 里跑 debug 构建时没有口令，
+// 若仍把 debug 绑到 release 签名，会失败在 :app:validateSigningDebug。
+val releaseStorePassword = signingValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyPassword = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
+val hasReleaseSigning = releaseStorePassword != null && releaseKeyPassword != null
+
+
 android {
     namespace = "com.androidmcp.bridge"
 
@@ -39,9 +46,9 @@ android {
         create("release") {
             val path = signingValue("storeFile", "ANDROID_KEYSTORE_FILE", "app/release.keystore")
             storeFile = rootProject.file(path!!)
-            storePassword = signingValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+            storePassword = releaseStorePassword
             keyAlias = signingValue("keyAlias", "ANDROID_KEY_ALIAS", "androidmcp")
-            keyPassword = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
+            keyPassword = releaseKeyPassword
         }
     }
 
@@ -54,7 +61,9 @@ android {
             isMinifyEnabled = false
             // 与 release 共用同一签名（release.keystore）：debug 包能直接覆盖 release 包、反之亦然，
             // 真机联调不必卸载重装，也不会丢无障碍勾选与 token。
-            signingConfig = signingConfigs.getByName("release")
+            // 只有在本机 keystore.properties / CI secrets 提供口令时才这么做；缺口令（CI 的 debug
+            // 构建、开源贡献者的 PR）回落到 Gradle 默认 debug 签名，不会因校验签名失败而中断。
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
         }
         release {
             isMinifyEnabled = false

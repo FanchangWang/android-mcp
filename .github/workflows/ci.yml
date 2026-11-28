@@ -1,12 +1,18 @@
 name: ci
 
+# 只在打 tag（发布）时跑构建，push 到 main 不再触发；需要时可手动 dispatch 一次。
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags:
+      - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   python:

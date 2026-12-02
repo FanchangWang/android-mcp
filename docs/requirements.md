@@ -119,7 +119,7 @@ MCP 侧维护一份本地 profile 库（`~/.android-mcp/profiles/<package>.json`
 | GET | `/v1/notifications?since=` | 通知增量 |
 | GET | `/v1/events` | SSE：前台应用、通知、无障碍断开 |
 | POST | `/v1/settings/adb` | 可选，切换调试开关 |
-| GET | `/v1/permissions` | 权限清单与门状态（见 §10） |
+| GET | `/v1/permissions` | 权限清单与门状态（见 §10）；每项含 `scope`（`local` / `pc`） |
 | POST | `/v1/permission/request` | PC 批量申请权限，返回 `request_id` |
 | POST | `/v1/permission/status` | 轮询审批结果 |
 | POST | `/v1/audio` | 媒体流静音/恢复 |
@@ -307,7 +307,7 @@ android-mcp/
 
 - `MainActivity` 启动即判门：`gate=locked` 时隐藏全部功能面板（token、自检、常亮、静音），只留一段说明 + 「去开启无障碍」「重新检测」两个按钮，并每 2 秒重判一次（用户从设置页返回会自动解锁）。
 - `/v1/health` 增加 `gate`、`muted` 与 `granted` 布尔表，PC 不必猜。
-- 权限清单集中在一个类里（`Permissions`），`category/how/granted/risk` 四元组是唯一事实源；UI、HTTP、PC 工具都读同一份。
+- 权限清单集中在一个类里（`Permissions`），`category/how/granted/risk/scope` 五元组是唯一事实源；UI、HTTP、PC 工具都读同一份。`scope` 把权限分成 `local`（手机用户自己给）与 `pc`（只能 PC 申请、手机确认）两组，手机界面据此分区，`pc` 组不给主动开启入口。
 
 ### 10.2 三类权限
 

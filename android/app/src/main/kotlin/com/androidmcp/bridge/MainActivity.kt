@@ -61,6 +61,10 @@ class MainActivity : ComponentActivity() {
             refresh()
         }
 
+    /** 权限页里点「申请」走的统一运行时授权入口（短信、通知、应用列表共用）。 */
+    private val runtimeLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -90,6 +94,7 @@ class MainActivity : ComponentActivity() {
         openAccessibility = {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         },
+        requestPermission = { permission -> requestPermission(permission) },
         recheck = {
             refresh()
             toast(if (uiState.gateOpen) "已就绪" else "仍然缺少无障碍服务")
@@ -107,32 +112,6 @@ class MainActivity : ComponentActivity() {
                 toast("静音失败：${error.message}")
             }
             refresh()
-        },
-        openNotificationAccess = {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        },
-        openOverlay = {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName"),
-                ),
-            )
-        },
-        openDeveloperOptions = {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-        },
-        openBattery = {
-            try {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:$packageName"),
-                    ),
-                )
-            } catch (error: Exception) {
-                toast("无法打开电池优化设置")
-            }
         },
         toggleKeepAwake = {
             val next = !Prefs.keepAwake(this)
@@ -182,7 +161,12 @@ class MainActivity : ComponentActivity() {
             keepAwake = Prefs.keepAwake(this),
             smsEnabled = Prefs.smsEnabled(this),
             permissions = Permissions.all().map {
-                PermissionLine(id = it, label = Permissions.label(it), granted = Permissions.granted(this, it))
+                PermissionLine(
+                    id = it,
+                    label = Permissions.label(it),
+                    granted = Permissions.granted(this, it),
+                    scope = Permissions.scope(it),
+                )
             },
             selfTest = selfTestReport,
             a11yReconnecting = Permissions.accessibilityEnabled(this) &&
@@ -190,8 +174,56 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun copyToken() {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    /**
+     * 权限页右侧的动作：本机权限里能弹系统框的优先弹框，不能的跳系统设置页。
+     * PC 侧能力不在这里处理——它们只能由 /v1/permission/request 触发。
+     */
+    private fun requestPermission(permission: String) {
+        when (permission) {
+            Permissions.ACCESSIBILITY -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            Permissions.SMS -> runtimeLauncher.launch(android.Manifest.permission.READ_SMS)
+            Permissions.POST_NOTIFICATIONS -> {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    runtimeLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    toast("当前系统版本安装即生效")
+                }
+            }
+            Permissions.APP_LIST -> {
+                val extra = Permissions.appListPermission(this)
+                if (extra == null) {
+                    toast("这台机器不需要额外授权")
+                } else {
+                    runtimeLauncher.launch(extra)
+                }
+            }
+            Permissions.FILE_ACCESS -> {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    openSettings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                } else {
+                    runtimeLauncher.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                }
+            }
+            Permissions.USAGE_STATS -> startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            Permissions.INSTALL_PACKAGES -> openSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+            Permissions.DND -> startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            Permissions.BATTERY -> openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            Permissions.NOTIFICATION_LISTENER ->
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            Permissions.OVERLAY -> openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+            else -> toast("这个权限随无障碍服务或安装自动生效")
+        }
+    }
+
+    private fun openSettings(action: String) {
+        try {
+            startActivity(Intent(action, Uri.parse("package:$packageName")))
+        } catch (error: Exception) {
+            toast("系统里没有这个设置入口")
+        }
+    }
+
+    private fun copyToken() {        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText("AndroidMcpBridge token", Prefs.token(this)))
         toast("令牌已复制")
     }

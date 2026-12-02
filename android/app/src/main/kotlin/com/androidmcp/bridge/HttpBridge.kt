@@ -190,7 +190,7 @@ class HttpBridge(context: Context, private val port: Int) {
             .put("ok", true)
             .put("id", Prefs.id(context))
             .put("alias", Prefs.alias(context))
-            .put("version", "1.2")
+            .put("version", "1.3")
             .put("sdk", Build.VERSION.SDK_INT)
             .put("android", Build.VERSION.RELEASE)
             .put("model", Build.MODEL ?: "")

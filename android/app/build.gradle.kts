@@ -38,8 +38,8 @@ android {
         applicationId = "com.androidmcp.bridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = injectedVersionCode?.toIntOrNull() ?: 3
-        versionName = injectedVersionName?.removePrefix("v") ?: "1.2"
+        versionCode = injectedVersionCode?.toIntOrNull() ?: 4
+        versionName = injectedVersionName?.removePrefix("v") ?: "1.3"
     }
 
     signingConfigs {

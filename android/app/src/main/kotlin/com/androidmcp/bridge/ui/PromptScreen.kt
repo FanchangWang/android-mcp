@@ -86,7 +86,7 @@ internal fun PromptScreen(
                     "来自 ${ui.client} 的请求",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier.padding(top = MaterialTheme.spacing.xs),
                 )
 
                 Spacer(Modifier.height(MaterialTheme.spacing.md))
@@ -189,7 +189,7 @@ private fun SingleItem(item: PromptItem) {
     Text(
         Permissions.label(item.id),
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(bottom = 2.dp),
+        modifier = Modifier.padding(bottom = MaterialTheme.spacing.xs),
     )
     ItemDetails(item)
 }
@@ -225,7 +225,7 @@ private fun ItemDetails(item: PromptItem) {
             "理由：${item.reason}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp),
+            modifier = Modifier.padding(top = MaterialTheme.spacing.xs),
         )
     }
     val risk = Permissions.risk(item.id)
@@ -234,14 +234,14 @@ private fun ItemDetails(item: PromptItem) {
             "风险：$risk",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 2.dp),
+            modifier = Modifier.padding(top = MaterialTheme.spacing.xs),
         )
     }
     Text(
         howLabel(item.id),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 2.dp),
+        modifier = Modifier.padding(top = MaterialTheme.spacing.xs),
     )
 }
 
@@ -257,7 +257,7 @@ private fun WaitingBlock(label: String, onCancel: () -> Unit) {
             "在系统设置里打开开关后返回即可，回到桌面或切到别的应用也会自动判定。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp),
+            modifier = Modifier.padding(top = MaterialTheme.spacing.xs),
         )
         Spacer(Modifier.height(MaterialTheme.spacing.sm))
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())

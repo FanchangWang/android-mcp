@@ -139,23 +139,28 @@ adb shell pm grant com.androidmcp.bridge android.permission.WRITE_SECURE_SETTING
 
 桥离了无障碍服务就是废的，所以 APK 用启动门自我约束：无障碍未连接时主界面隐藏所有可用操作，只给「去开启无障碍 / 重新检测」。`/v1/health` 报告 `gate` 和完整的 `granted` 表，`android_permissions` 返回全貌。
 
-| 权限 | 类别 | 获得方式 |
-|---|---|---|
-| `accessibility` | 必需 | 手动：设置 → 无障碍（PC 申请时返回 `manual_gate`） |
-| `screenshot` | 可选 | 依附无障碍（`canTakeScreenshot`，API 30+），无需单独申请 |
-| `post_notifications` | 可选 | 运行时弹框 |
-| `battery_optimization` | 可选 | `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 确认框（MIUI/HyperOS 会跳到厂商「耗电详情」页——选「无限制」） |
-| `notification_listener` | 可选 | 手动：通知使用权页面 |
-| `overlay` | 可选 | 手动：`ACTION_MANAGE_OVERLAY_PERMISSION` |
-| `app_list` | 可选 | 两层授权：manifest 的 `QUERY_ALL_PACKAGES`（安装即得）+ MIUI 13/HyperOS 另需的「获取应用列表」（`com.android.permission.GET_INSTALLED_APPS`，由系统弹框申请，选「始终允许」）。只给第一层时 `GET /v1/apps` 只能看到调用方自己 |
-| `file_access` | 可选 | 手动：`ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`（Android 11+，读写共享存储） |
-| `usage_stats` | 可选 | 手动：`ACTION_USAGE_ACCESS_SETTINGS`（使用情况访问，可看前台历史） |
-| `install_packages` | 可选 | 手动：`ACTION_MANAGE_UNKNOWN_APP_SOURCES`（无 ADB 也能装 APK，仍需系统确认框） |
-| `do_not_disturb` | 可选 | 手动：`ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS` |
-| `sms` | 可选 | 运行时弹框（`READ_SMS`），用于读验证码 |
-| `audio_mute` | 可选 | 普通权限，随 APK 安装生效 |
-| `adb_wireless`、`developer_options` | 引导 | 用户点同意后，APK 自动跳到「无线调试」页并代拨开关（回读 `adb_wifi_enabled` 确认）；`developer_options` 只送到开发者选项总列表，开关仍需人手拨 |
-| `adb_pairing` | 引导 | 用户点同意后，APK 自动跳到「无线调试」代点「使用配对码配对设备」，读出 6 位码与配对端口回传 PC，由 PC 执行 `adb pair`（PC 侧自动执行待接入，目前读到码返回 `state=pair_code`） |
+权限按「谁授」分两组，手机界面也分成两张卡：
+
+- **本机权限（`scope=local`）**：这台手机上 App 的权限，用户自己能给。未授予的行右侧直接给动作——能弹系统框的给「申请」，只能进设置页的给「去设置」，点一下就到对应入口。
+- **PC 可用能力（`scope=pc`）**：桥替电脑干活才需要的三项（`adb_wireless`、`developer_options`、`adb_pairing`）。它们改的是整台机器的调试开关、或要把配对码交给请求方，**只能由 PC 发 `/v1/permission/request`、用户在手机上确认**；界面只显示「已开放 / 未开放」，不给主动开启按钮。
+
+| 权限 | 类别 | 谁授 | 获得方式 |
+|---|---|---|---|
+| `accessibility` | 必需 | local | 手动：设置 → 无障碍（PC 申请时返回 `manual_gate`） |
+| `screenshot` | 可选 | local | 依附无障碍（`canTakeScreenshot`，API 30+），无需单独申请 |
+| `post_notifications` | 可选 | local | 运行时弹框 |
+| `battery_optimization` | 可选 | local | `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 确认框（MIUI/HyperOS 会跳到厂商「耗电详情」页——选「无限制」） |
+| `notification_listener` | 可选 | local | 手动：通知使用权页面 |
+| `overlay` | 可选 | local | 手动：`ACTION_MANAGE_OVERLAY_PERMISSION` |
+| `app_list` | 可选 | local | 两层授权：manifest 的 `QUERY_ALL_PACKAGES`（安装即得）+ MIUI 13/HyperOS 另需的「获取应用列表」（`com.android.permission.GET_INSTALLED_APPS`，由系统弹框申请，选「始终允许」）。只给第一层时 `GET /v1/apps` 只能看到调用方自己 |
+| `file_access` | 可选 | local | 手动：`ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`（Android 11+，读写共享存储） |
+| `usage_stats` | 可选 | local | 手动：`ACTION_USAGE_ACCESS_SETTINGS`（使用情况访问，可看前台历史） |
+| `install_packages` | 可选 | local | 手动：`ACTION_MANAGE_UNKNOWN_APP_SOURCES`（无 ADB 也能装 APK，仍需系统确认框） |
+| `do_not_disturb` | 可选 | local | 手动：`ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS` |
+| `sms` | 可选 | local | 运行时弹框（只声明 `READ_SMS`）。系统按权限组提示成「发送和查看短信」，实际只读 |
+| `audio_mute` | 可选 | local | 普通权限，随 APK 安装生效 |
+| `adb_wireless`、`developer_options` | 引导 | pc | 用户点同意后，APK 自动跳到「无线调试」页并代拨开关（回读 `adb_wifi_enabled` 确认）；`developer_options` 只送到开发者选项总列表，开关仍需人手拨 |
+| `adb_pairing` | 引导 | pc | 用户点同意后，APK 自动跳到「无线调试」代点「使用配对码配对设备」，读出 6 位码与配对端口回传 PC，由 PC 执行 `adb pair`（PC 侧自动执行待接入，目前读到码返回 `state=pair_code`） |
 
 PC 发起的权限申请走同一个审批界面，整批一起确认，而不是每个权限弹一次：
 

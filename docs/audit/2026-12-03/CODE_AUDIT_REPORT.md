@@ -86,3 +86,15 @@ Token Audit 未重跑：`ui/theme/**` 本轮未改，`Color.kt` 仍在 `docs` �
 | `python -m compileall -q src tests` | 0 | 无语法错误 |
 | `python -c "import android_mcp.server, router, vision, ocr"` | 0 | `import ok` |
 | `python -m unittest discover -s tests -v` | 0 | 29 用例全过（见 `REGRESSION_TEST_REPORT.md`） |
+
+## 6. 修复反馈区
+
+| 编号 | 级别 | 复核结果 | 原因 | 修复说明 |
+|---|---|---|---|---|
+| F-1 | 低 | ✅ 已修（1.3） | `ui/Components.kt` 与 `PromptScreen.kt` 里的裸 `2/6/8/132/460.dp` 不跟随 token，换密度或放大字体后局部拥挤 | 组件层全量重写：`SettingRow`/`KeyValueRow` 只用 `MaterialTheme.spacing`，边框改 `Dp.Hairline`；`PromptScreen` 的 6 处 `2.dp` 收进 `spacing.xs`。`460.dp`（卡片最大宽度）与 `8.dp`（elevation）属尺寸约束，保留 |
+| F-2 | 中 | ⏭️ 已知边界 | 上溯后靠节点实例同一性反查 `used_ref`，换 ROM 若 `parent` 每次返回新实例会退化 | 真机 22041211AC 实测正常（`used_ref=n66`）；换机型时按「第 N 层祖先」记 ref 的方案待后续 |
+| F-3 | 中 | ⏭️ 设计取舍 | `wait_stable` 用可见文本指纹，页面有毫秒级变化文本时会等到超时 | 保持「宁可超时也不提前点」；需要时调用方调大 `quiet_ms` 或 `wait_for(package)` |
+| F-4 | 低 | ⏭️ 既定设计 | 开启开关且授予 `READ_SMS` 后，持 token 的客户端可读全量收件箱 | 双层开关 + 正文不落日志；本轮补了 UI 侧「只读」提示，避免被系统「发送和查看」提示误导 |
+| F-5 | 低 | ⏭️ 未改 | `_shots` 注册表只增不减 | 只存元数据，实测影响可忽略；后续可加 LRU |
+| F-6 | 低 | ⏭️ 未改 | 桥返回非 JSON 错误页时 `a11y` 通道抛 `internal` | 桥自身错误都是 200 + `{ok:false, code}`，仅代理层插页才命中 |
+

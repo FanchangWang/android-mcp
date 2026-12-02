@@ -2,6 +2,7 @@ package com.androidmcp.bridge.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,10 +38,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import com.androidmcp.bridge.Permissions
 import com.androidmcp.bridge.ui.theme.MonoStyle
 import com.androidmcp.bridge.ui.theme.spacing
 
-internal data class PermissionLine(val id: String, val label: String, val granted: Boolean)
+/**
+ * 一行权限，两个方向分开：[scope] 为 [Permissions.SCOPE_LOCAL] 时用户能自己授，
+ * 为 [Permissions.SCOPE_PC] 时只能由 PC 发起申请。
+ */
+internal data class PermissionLine(
+    val id: String,
+    val label: String,
+    val granted: Boolean,
+    val scope: String,
+)
 
 internal data class MainUi(
     val gateOpen: Boolean,
@@ -65,15 +76,12 @@ internal data class MainUi(
 internal class MainActions(
     val openAccessibility: () -> Unit,
     val recheck: () -> Unit,
+    val requestPermission: (String) -> Unit,
     val copyToken: () -> Unit,
     val rotateToken: () -> Unit,
     val toggleMute: () -> Unit,
     val toggleKeepAwake: () -> Unit,
     val toggleSms: (Boolean) -> Unit,
-    val openNotificationAccess: () -> Unit,
-    val openOverlay: () -> Unit,
-    val openDeveloperOptions: () -> Unit,
-    val openBattery: () -> Unit,
     val selfTest: () -> Unit,
     val stopBridge: () -> Unit,
 )
@@ -198,7 +206,7 @@ private fun OverviewTab(ui: MainUi, actions: MainActions) {
 
     SectionCard(
         title = "能力状态",
-        subtitle = "这里只读；开关和入口在「能力」页。",
+        subtitle = "这里只读；开关在「能力」页，权限在「能力 → 本机权限」授予。",
     ) {
         CapabilityRow("读界面（a11y）", ui.a11yConnected)
         CapabilityRow("截屏", ui.screenshotAvailable)
@@ -208,11 +216,11 @@ private fun OverviewTab(ui: MainUi, actions: MainActions) {
     }
 
     SectionCard(title = "自检", subtitle = "在本机跑一次读树与截屏，不改设备状态。") {
-        Button(onClick = actions.selfTest, modifier = Modifier.fillMaxWidth()) {
-            Text("运行自检")
+        SettingRow(title = "运行自检", description = "读一次界面树与截图，结果附在本卡片下方") {
+            RowAction("运行", actions.selfTest, tonal = true)
         }
         ui.selfTest?.let { report ->
-            Spacer(Modifier.height(MaterialTheme.spacing.md))
+            Spacer(Modifier.height(MaterialTheme.spacing.sm))
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 shape = MaterialTheme.shapes.small,
@@ -241,16 +249,6 @@ private fun GateSection(ui: MainUi, actions: MainActions) {
             "桥的一切操作都依赖无障碍服务：点击、滑动、读界面、截屏都需要它。"
         },
     ) {
-        Text(
-            if (reconnecting) {
-                "如果一直停在这里，去 设置 → 无障碍 → 已安装的应用 → AndroidMcpBridge 里关一次再打开。"
-            } else {
-                "请在 设置 → 无障碍 → 已安装的应用 → AndroidMcpBridge 中开启，然后回到这里。"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Spacer(Modifier.height(MaterialTheme.spacing.md))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         KeyValueRow("桥服务", if (ui.serviceRunning) "运行中" else "已停止")
         KeyValueRow("局域网", ui.address)
         KeyValueRow(
@@ -258,16 +256,27 @@ private fun GateSection(ui: MainUi, actions: MainActions) {
             "${ui.missingRequired} 项必要权限",
             MaterialTheme.colorScheme.error,
         )
-        Spacer(Modifier.height(MaterialTheme.spacing.md))
-        Button(
-            onClick = if (reconnecting) actions.recheck else actions.openAccessibility,
-            modifier = Modifier.fillMaxWidth(),
+        Spacer(Modifier.height(MaterialTheme.spacing.sm))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SettingRow(
+            title = "无障碍服务",
+            description = if (reconnecting) {
+                "系统里已勾选，但服务没连上；先关一次再打开通常能恢复"
+            } else {
+                "去系统设置里勾选 AndroidMcpBridge，回来这里会自动检测"
+            },
         ) {
-            Text(if (reconnecting) "重新检测" else "去开启无障碍")
+            RowAction(
+                label = if (reconnecting) "重新检测" else "去开启",
+                onClick = if (reconnecting) actions.recheck else actions.openAccessibility,
+                tonal = true,
+            )
         }
         if (!reconnecting) {
-            TextButton(onClick = actions.recheck, modifier = Modifier.fillMaxWidth()) {
-                Text("重新检测")
+            SettingRow(title = "已开启但状态没变", description = "回到本页后状态每 2 秒刷新一次，也可以手动重测") {
+                TextButton(onClick = actions.recheck, contentPadding = rowButtonPadding()) {
+                    Text("重新检测")
+                }
             }
         }
     }
@@ -302,35 +311,30 @@ private fun CapabilitiesTab(ui: MainUi, actions: MainActions) {
         )
     }
 
+    val local = ui.permissions.filter { it.scope == Permissions.SCOPE_LOCAL }
+    val pc = ui.permissions.filter { it.scope == Permissions.SCOPE_PC }
+
     SectionCard(
-        title = "权限",
-        subtitle = "PC 可经 /v1/permission/request 批量申请，手机侧确认后才生效。",
+        title = "本机权限",
+        subtitle = "给这台手机上的 App 的权限。未授予的项目右侧给出「申请」或「去设置」，点了直接进对应的系统入口。",
     ) {
-        ui.permissions.forEachIndexed { index, line ->
+        local.forEachIndexed { index, line ->
             if (index > 0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            PermissionRow(line.id, line.granted)
+            PermissionRow(line, actions.requestPermission)
         }
     }
 
-    SectionCard(title = "系统入口", subtitle = "这些权限只能由你在系统设置里亲自授予。") {
-        Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm)) {
-            OutlinedButton(onClick = actions.openNotificationAccess, modifier = Modifier.weight(1f)) {
-                Text("通知使用权", maxLines = 1)
+    SectionCard(
+        title = "PC 可用能力",
+        subtitle = "桥替电脑干活需要的能力。只能由 PC 发 /v1/permission/request 申请，你在手机上确认后才生效——这里不提供主动开启。",
+    ) {
+        pc.forEachIndexed { index, line ->
+            if (index > 0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            OutlinedButton(onClick = actions.openOverlay, modifier = Modifier.weight(1f)) {
-                Text("悬浮窗", maxLines = 1)
-            }
-        }
-        Spacer(Modifier.height(MaterialTheme.spacing.sm))
-        Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm)) {
-            OutlinedButton(onClick = actions.openDeveloperOptions, modifier = Modifier.weight(1f)) {
-                Text("开发者选项", maxLines = 1)
-            }
-            OutlinedButton(onClick = actions.openBattery, modifier = Modifier.weight(1f)) {
-                Text("电池优化", maxLines = 1)
-            }
+            PcCapabilityRow(line)
         }
     }
 }
@@ -356,13 +360,17 @@ private fun SettingsTab(ui: MainUi, actions: MainActions) {
                 )
             }
         }
-        Spacer(Modifier.height(MaterialTheme.spacing.md))
-        Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm)) {
-            OutlinedButton(onClick = actions.copyToken, modifier = Modifier.weight(1f)) {
-                Text("复制令牌")
+        Spacer(Modifier.height(MaterialTheme.spacing.sm))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SettingRow(title = "复制令牌", description = "放到 PC 侧的 ANDROID_BRIDGE_TOKEN") {
+            OutlinedButton(onClick = actions.copyToken, contentPadding = rowButtonPadding()) {
+                Text("复制")
             }
-            TextButton(onClick = actions.rotateToken, modifier = Modifier.weight(1f)) {
-                Text("轮换令牌")
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SettingRow(title = "轮换令牌", description = "旧令牌立即失效，PC 侧要同步改") {
+            OutlinedButton(onClick = actions.rotateToken, contentPadding = rowButtonPadding()) {
+                Text("轮换")
             }
         }
     }
@@ -372,74 +380,66 @@ private fun SettingsTab(ui: MainUi, actions: MainActions) {
         subtitle = "停止后 PC 侧所有调用会失败，无障碍勾选保持不动。",
     ) {
         KeyValueRow("监听地址", "${ui.address}:${ui.port}")
-        Spacer(Modifier.height(MaterialTheme.spacing.sm))
-        FilledTonalButton(onClick = actions.recheck, modifier = Modifier.fillMaxWidth()) {
-            Text("重新检测状态")
-        }
-        TextButton(onClick = actions.stopBridge, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                "停止桥服务",
-                color = MaterialTheme.colorScheme.error,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-    }
-
-    SectionCard(
-        title = "调试入口",
-        subtitle = "普通使用不需要进开发者选项。",
-    ) {
-        SwitchRow(
-            title = "屏幕常亮",
-            description = "长任务期间保持前台。",
-            checked = ui.keepAwake,
-            onCheckedChange = { actions.toggleKeepAwake() },
-        )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm)) {
-            OutlinedButton(onClick = actions.openDeveloperOptions, modifier = Modifier.weight(1f)) {
-                Text("开发者选项", maxLines = 1)
+        SettingRow(title = "重新检测状态", description = "手动刷新一次权限与连接状态") {
+            FilledTonalButton(onClick = actions.recheck, contentPadding = rowButtonPadding()) {
+                Text("检测")
             }
-            OutlinedButton(onClick = actions.openBattery, modifier = Modifier.weight(1f)) {
-                Text("电池优化", maxLines = 1)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SettingRow(title = "停止桥服务", description = "停止后要重新打开 App 才会恢复") {
+            TextButton(
+                onClick = actions.stopBridge,
+                contentPadding = rowButtonPadding(),
+            ) {
+                Text(
+                    "停止",
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Medium,
+                )
             }
         }
     }
 }
 
-// ------------------------------------------------------------------ 小型组合件
+// ------------------------------------------------------------------ 行内组件
 @Composable
 private fun CapabilityRow(label: String, available: Boolean, note: String? = null) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = MaterialTheme.spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    SettingRow(
+        title = label,
+        description = note,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            if (note != null) {
-                Text(
-                    note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        GrantedPill(available, yes = "可用", no = "不可用")
+    }
+}
+
+@Composable
+private fun PermissionRow(line: PermissionLine, onRequest: (String) -> Unit) {
+    val how = Permissions.how(line.id)
+    SettingRow(
+        title = line.label,
+        description = "${categoryLabel(line.id)} · ${howLabel(line.id)}",
+    ) {
+        when {
+            line.granted -> GrantedPill(true)
+            how == "system_dialog" -> RowAction("申请", { onRequest(line.id) }, tonal = true)
+            how == "manual" -> RowAction("去设置", { onRequest(line.id) })
+            else -> Text(
+                howLabel(line.id),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Pill(
-            text = if (available) "可用" else "不可用",
-            container = if (available) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHighest
-            },
-            content = if (available) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
+    }
+}
+
+@Composable
+private fun PcCapabilityRow(line: PermissionLine) {
+    SettingRow(
+        title = line.label,
+        description = Permissions.risk(line.id),
+    ) {
+        GrantedPill(line.granted, yes = "已开放", no = "未开放")
     }
 }
 
@@ -450,20 +450,28 @@ private fun SwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = MaterialTheme.spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    SettingRow(title = title, description = description) {
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+@Composable
+private fun RowAction(label: String, onClick: () -> Unit, tonal: Boolean = false) {
+    if (tonal) {
+        FilledTonalButton(onClick = onClick, contentPadding = rowButtonPadding()) {
+            Text(label)
+        }
+    } else {
+        OutlinedButton(onClick = onClick, contentPadding = rowButtonPadding()) {
+            Text(label)
+        }
+    }
+}
+
+@Composable
+private fun rowButtonPadding(): PaddingValues = PaddingValues(
+    horizontal = MaterialTheme.spacing.md,
+    // 竖直内边距同时负责触控高度：md×2 + 文字 ≈ 52dp，满足 48dp 下限，
+    // 免得行内按钮被内容高度压扁成 20dp 的细条。
+    vertical = MaterialTheme.spacing.md,
+)

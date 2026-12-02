@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -23,8 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import com.androidmcp.bridge.Permissions
+import androidx.compose.ui.unit.Dp
 import com.androidmcp.bridge.ui.theme.spacing
 
 @Composable
@@ -37,7 +35,7 @@ internal fun SectionCard(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(modifier = Modifier.padding(MaterialTheme.spacing.lg)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -67,12 +65,46 @@ internal fun Pill(text: String, container: Color, content: Color) {
     }
 }
 
+/**
+ * 全站统一的左右结构：左边标题 + 一行说明，右边放状态或动作。
+ *
+ * 权限、开关、系统入口、服务动作都用它，避免「有的行左对齐、有的行按钮在下面」。
+ * trailing 自己控制宽度；按钮不要塞满整行，右对齐就行。
+ */
+@Composable
+internal fun SettingRow(
+    title: String,
+    description: String? = null,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = MaterialTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.md),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (description != null) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = MaterialTheme.spacing.xs),
+                )
+            }
+        }
+        trailing()
+    }
+}
+
 @Composable
 internal fun KeyValueRow(label: String, value: String, valueColor: Color = MaterialTheme.colorScheme.onSurface) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = MaterialTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -80,7 +112,6 @@ internal fun KeyValueRow(label: String, value: String, valueColor: Color = Mater
             label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(132.dp),
             maxLines = 1,
         )
         Text(
@@ -91,43 +122,24 @@ internal fun KeyValueRow(label: String, value: String, valueColor: Color = Mater
             textAlign = TextAlign.End,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.padding(start = MaterialTheme.spacing.md),
         )
     }
 }
 
 @Composable
-internal fun PermissionRow(permission: String, granted: Boolean) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = MaterialTheme.spacing.sm),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(Permissions.label(permission), style = MaterialTheme.typography.bodyLarge)
-            Pill(
-                text = if (granted) "已授予" else "未授予",
-                container = if (granted) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.errorContainer
-                },
-                content = if (granted) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onErrorContainer
-                },
-            )
-        }
-        Text(
-            "${categoryLabel(permission)} · ${howLabel(permission)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-    }
+internal fun GrantedPill(granted: Boolean, yes: String = "已授予", no: String = "未授予") {
+    Pill(
+        text = if (granted) yes else no,
+        container = if (granted) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        content = if (granted) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    )
 }

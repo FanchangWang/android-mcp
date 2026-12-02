@@ -68,6 +68,23 @@ object Permissions {
         else -> "optional"
     }
 
+    /**
+     * 授权的两个方向，决定界面把动作放在哪一侧。
+     *
+     * ```
+     * local  手机上的 App 权限：用户自己就能授，未授予时给「申请 / 去设置」
+     * pc     桥替电脑执行的能力（开 adb、交配对码）：只能由 PC 发
+     *        /v1/permission/request 触发，手机端确认，界面不提供主动授予
+     * ```
+     */
+    fun scope(permission: String): String = when (permission) {
+        ADB_WIRELESS, ADB_PAIRING, DEVELOPER_OPTIONS -> SCOPE_PC
+        else -> SCOPE_LOCAL
+    }
+
+    const val SCOPE_LOCAL = "local"
+    const val SCOPE_PC = "pc"
+
     fun how(permission: String): String = when (permission) {
         ACCESSIBILITY, NOTIFICATION_LISTENER, OVERLAY -> "manual"
         FILE_ACCESS, USAGE_STATS, INSTALL_PACKAGES, DND -> "manual"
@@ -116,6 +133,7 @@ object Permissions {
         OVERLAY -> "可在其他应用之上显示窗口"
         ADB_WIRELESS -> "开启后同一局域网的电脑可调试本机"
         ADB_PAIRING -> "会把配对码交给请求方"
+        DEVELOPER_OPTIONS -> "开发者总开关；关掉后无线调试与配对都用不了"
         else -> ""
     }
 
@@ -238,6 +256,7 @@ object Permissions {
         .put("permission", permission)
         .put("label", label(permission))
         .put("category", category(permission))
+        .put("scope", scope(permission))
         .put("how", how(permission))
         .put("granted", granted(context, permission))
         .put("risk", risk(permission))

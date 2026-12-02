@@ -12,7 +12,7 @@ description: 通过 android-mcp MCP 服务操作一台真实 Android 手机—�
 1. `android_device_list`：有没有 adb 设备、局域网有没有发现桥。
 2. `android_channel_state`：`adb` / `a11y` 各自可用性、`adb_enabled`、屏幕状态、前台包名。
 3. `android_permissions`：只有 a11y 时先看 `gate`——`open` 才能操作；`locked` 先走 `android_permission_request(["accessibility"])`，让人去开。
-4. `a11y` 不可用且 `android_bridge_discover` 能看到手机：`android_bridge_pair(host, port)`，手机上点「同意」即可，之后长期有效；已配对的可 `android_bridge_devices` 查、`android_bridge_revoke` 撤销。
+4. `a11y` 不可用且 `android_bridge_discover` 能看到手机：`android_bridge_pair(host, port)`，手机上点「同意」即可，之后长期有效。不想阻塞 20 秒就传 `wait=0`，拿到 `request_id` 再调 `android_bridge_pair_status` 续查。已配对的可 `android_bridge_devices` 查、`android_bridge_revoke` 撤销。
 
 不看状态就点，只会以 `adb_required` / `a11y_required` / `device_offline` 失败，白耗一轮。
 
@@ -42,6 +42,7 @@ android_ui_dump            → 确认界面真的变了
 ```
 android_screenshot()                    → screenshot_id + sha256
 android_ocr(screenshot_id="s_…")        → 带 bbox/center 的文字行
+android_find_ocr_text(text="…", screenshot_id="s_…")  → 只要匹配的行，省掉手工过滤
 android_click_at(x=…, y=…, screenshot_id="s_…")
 ```
 
@@ -144,6 +145,8 @@ android_batch(steps=[
 **截图**
 
 `android_screenshot()` 返回图片 + 信封（`screenshot_id`、`sha256`、`size`、`rotation`、`package`、`artifact`、`secure`）。`region=[l,t,r,b]` 只截局部，但**局部图不能用于 `click_at`**；禁截页返回 `secure_window`，不要重试。
+
+要放大局部再 OCR / 模板匹配，用 `android_screenshot_crop(screenshot_id, bbox)` 裁成小图（返回 `crop_id`）；裁过的图和 `region` 局部图一样，不能拿来 `click_at`。
 
 **短信（只读）**
 

@@ -104,9 +104,44 @@ jobs:
             exit 0
           fi
           gh release download "$PREV" -p 'AndroidMcpBridge-*.apk' -D dist --clobber
+          if gh release view "$PREV" --json assets --jq '.assets[].name' | grep -qx 'SHA256SUMS'; then
+            gh release download "$PREV" -p SHA256SUMS -D prev --clobber
+          fi
           echo "reuse=true" >> "$GITHUB_OUTPUT"
           echo "prev=$PREV" >> "$GITHUB_OUTPUT"
           ls -l dist
+
+      - name: Verify the reused APK is the exact artifact from the previous release
+        if: steps.decide.outputs.reuse == 'true'
+        shell: bash
+        env:
+          ANDROID_NAME: ${{ steps.meta.outputs.android_name }}
+          ANDROID_CODE: ${{ steps.meta.outputs.android_code }}
+          PREV: ${{ steps.decide.outputs.prev }}
+        run: |
+          set -euo pipefail
+          APK="$(ls dist/*.apk | head -n1)"
+          echo "reused artifact: $APK ($(stat -c%s "$APK") bytes)"
+          AAPT="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$AAPT" ] && [ -x "$AAPT" ]; then
+            BADGING="$("$AAPT" dump badging "$APK" | head -n1)"
+            echo "$BADGING"
+            echo "$BADGING" | grep -q "versionName='${ANDROID_NAME}'" \
+              || { echo "::error::reused APK versionName is not ${ANDROID_NAME}"; exit 1; }
+            echo "$BADGING" | grep -q "versionCode='${ANDROID_CODE}'" \
+              || { echo "::error::reused APK versionCode is not ${ANDROID_CODE}"; exit 1; }
+          else
+            echo "::warning::aapt2 not found, skipping APK manifest check"
+          fi
+          SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          echo "apk_sha256=$SHA"
+          if [ -f prev/SHA256SUMS ]; then
+            grep -q "$SHA" prev/SHA256SUMS \
+              || { echo "::error::reused APK sha256 does not match $PREV/SHA256SUMS"; exit 1; }
+            echo "sha256 matches $PREV/SHA256SUMS"
+          else
+            echo "::warning::$PREV has no SHA256SUMS, sha256 not cross-checked"
+          fi
 
       - name: Set up JDK 21
         if: steps.decide.outputs.reuse == 'false'
@@ -184,6 +219,7 @@ jobs:
           fi
           cd dist
           sha256sum ./*.apk > SHA256SUMS
+          SHA="$(awk '{print $1}' SHA256SUMS | head -n1)"
           {
             echo "## android-mcp $TAG"
             echo
@@ -191,7 +227,8 @@ jobs:
             echo "- APK 版本: $APK_NAME（versionCode $APK_CODE；Android 版本只跟随 android/ 代码变化，且 ≤ tag）"
             echo "- android/ tree: \`$TREE\`"
             if [ "$REUSE" = "true" ]; then
-              echo "- APK: 复用自 $PREV（\`android/\` 子树与 $PREV 完全一致，本次只发 Python/文档，APK 版本不变）"
+              echo "- APK: 复用自 $PREV（\`android/\` 子树与 $PREV 完全一致，本次只发 Python/文档，APK 版本不变；未重新编译）"
+              echo "- APK sha256: \`$SHA\`（与 $PREV 的 \`SHA256SUMS\` 一致）"
             else
               echo "- APK: 本次由 GitHub Actions 签名编译（\`android/\` 有改动，APK 版本与 tag 一致）"
             fi

@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import com.androidmcp.bridge.ui.MainActions
 import com.androidmcp.bridge.ui.MainScreen
 import com.androidmcp.bridge.ui.MainUi
+import com.androidmcp.bridge.ui.PairedDeviceRow
 import com.androidmcp.bridge.ui.PermissionLine
 import com.androidmcp.bridge.ui.theme.BridgeTheme
 import kotlinx.coroutines.delay
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
             screenLine = "",
             screenState = "",
             appVersion = "",
+            paired = emptyList(),
         ),
     )
     private var selfTestReport by mutableStateOf<String?>(null)
@@ -142,6 +144,17 @@ class MainActivity : ComponentActivity() {
                 refresh()
             }
         },
+        revokePaired = { entryId ->
+            val removed = Prefs.removePaired(this, entryId)
+            refresh()
+            toast(if (removed) "已撤销，那台电脑需要重新配对" else "这条记录已经不在了")
+        },
+        revokeAllPaired = {
+            val count = Prefs.paired(this).size
+            Prefs.clearPaired(this)
+            refresh()
+            toast("已清空 $count 台已配对的电脑")
+        },
     )
 
     private fun versionName(): String = try {
@@ -188,7 +201,25 @@ class MainActivity : ComponentActivity() {
                 append(if (power?.isInteractive == true) "亮屏" else "息屏")
                 if (keyguard?.isKeyguardLocked == true) append(" · 已锁")
             },
+            paired = Prefs.paired(this).map { entry ->
+                PairedDeviceRow(
+                    entryId = entry.entryId,
+                    title = entry.clientName.ifBlank { entry.clientId },
+                    detail = listOf(
+                        entry.clientId,
+                        entry.ipLast.ifBlank { entry.ipFirst },
+                        formatStamp(entry.lastSeen),
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                )
+            },
         )
+    }
+
+    /** 列表里只放「几号几点」，年份对撤销决策没用。 */
+    private fun formatStamp(millis: Long): String = try {
+        java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(millis))
+    } catch (ignored: Exception) {
+        ""
     }
 
     /**

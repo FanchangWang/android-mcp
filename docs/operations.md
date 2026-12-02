@@ -54,11 +54,15 @@ MCP 客户端配置（stdio 直通，中间不要套 `| tee` 或缓冲层）：
 |---|---|
 | `ANDROID_ADB_PATH` | `adb` 不在 PATH 时的完整路径 |
 | `ANDROID_SERIAL` | 多设备时的默认设备 |
-| `ANDROID_BRIDGE_HOST` / `_PORT` / `_TOKEN` | 固定指定一个桥，跳过自动发现 |
+| `ANDROID_BRIDGE_HOST` / `_PORT` / `_TOKEN` | 固定指定一个桥，跳过自动发现；配对成功后地址与令牌会自动写进 `bridge.json`，这三项可留空 |
+| `ANDROID_BRIDGE_CLIENT_ID` | 这台电脑在白名单里的名字（默认 `android-mcp`） |
+| `ANDROID_MCP_CONFIG_DIR` | 配对结果存放目录（默认 `~/.config/android-mcp`） |
 | `ANDROID_MCP_ARTIFACTS` | 截图与 dump 输出目录（默认 `./artifacts`） |
 | `ANDROID_MCP_ALLOW_SHELL` | 设 `1` 才暴露 `android_shell`，且只放行白名单前缀 |
 | `ANDROID_MCP_PROFILE_DIR` | profile 目录（默认 `~/.android-mcp/profiles`） |
 | `ANDROID_AUTO_WAKE` | 设 `0` 关闭「触屏前自动唤醒」 |
+
+配对不需要手工令牌：`android_bridge_pair` 会让手机弹一次确认，同意后令牌写进 `bridge.json`（权限 `0600`），下次启动直接读。手工令牌方式仍然保留，用于脚本或没有配对界面的旧包。
 
 ## 4. 装桥 APK
 

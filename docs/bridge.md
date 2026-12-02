@@ -1,6 +1,6 @@
 # 手机端桥（AndroidMcpBridge）
 
-一个 Kotlin APK：把 AccessibilityService 通过局域网 HTTP 暴露给电脑，另外承担「权限门」与「审批界面」两件事。权限条目本身见 [`permissions.md`](permissions.md)。
+一个 Kotlin APK：把 AccessibilityService 通过局域网 HTTP 暴露给电脑，另外承担「权限门」与「审批界面」两件事。权限条目本身见 [`permissions.md`](permissions.md)，电脑怎么连上来见 [`pairing.md`](pairing.md)。
 
 ## 1. 组成
 

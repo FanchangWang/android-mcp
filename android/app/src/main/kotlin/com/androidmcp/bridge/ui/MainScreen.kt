@@ -53,6 +53,13 @@ internal data class PermissionLine(
     val scope: String,
 )
 
+/** 一条已配对的电脑：标题是电脑名，副标题是身份与最近来源。 */
+internal data class PairedDeviceRow(
+    val entryId: String,
+    val title: String,
+    val detail: String,
+)
+
 /**
  * 三个页面各管一件事：
  * 连接 = 怎么连上这台手机（服务、地址、令牌、自检）
@@ -77,6 +84,7 @@ internal data class MainUi(
     val appVersion: String,
     val screenLine: String,
     val screenState: String,
+    val paired: List<PairedDeviceRow>,
 )
 
 internal class MainActions(
@@ -90,6 +98,8 @@ internal class MainActions(
     val toggleMute: () -> Unit,
     val toggleKeepAwake: () -> Unit,
     val toggleSms: (Boolean) -> Unit,
+    val revokePaired: (String) -> Unit,
+    val revokeAllPaired: () -> Unit,
 )
 
 private data class BridgeTab(val label: String, val icon: ImageVector)
@@ -287,6 +297,33 @@ private fun ConnectTab(ui: MainUi, actions: MainActions) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SettingRow(title = "轮换", description = "旧令牌立即失效，PC 侧要同步改") {
             RowAction("轮换", actions.rotateToken)
+        }
+    }
+
+    SectionCard(
+        title = "已配对的电脑",
+        subtitle = "PC 主动申请、你在这台手机上点过「同意」的电脑。撤销后那台电脑立刻失去访问权。",
+    ) {
+        if (ui.paired.isEmpty()) {
+            Text(
+                "还没有电脑配对。PC 发起配对后这里会出现确认项，同意即写入。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            ui.paired.forEachIndexed { index, row ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingRow(title = row.title, description = row.detail) {
+                    RowAction("撤销", { actions.revokePaired(row.entryId) }, danger = true)
+                }
+            }
+            if (ui.paired.size > 1) {
+                Spacer(Modifier.height(MaterialTheme.spacing.sm))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingRow(title = "全部撤销", description = "清空整张白名单，所有电脑都要重新配对") {
+                    RowAction("全部撤销", actions.revokeAllPaired, danger = true)
+                }
+            }
         }
     }
 

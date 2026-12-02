@@ -2,14 +2,17 @@
 
 # 工具清单
 
-共 48 个工具。全部返回一个信封：成功 `{"ok": true, ...}`，失败 `{"ok": false, "reason": "...", "detail": "...", "next_action": "..."}`。参数名与类型见下表，必填项没有默认值。
+共 51 个工具。全部返回一个信封：成功 `{"ok": true, ...}`，失败 `{"ok": false, "reason": "...", "detail": "...", "next_action": "..."}`。参数名与类型见下表，必填项没有默认值。
 
 | 工具 | 说明 | 参数 |
 |---|---|---|
 | `android_device_list` | List attached ADB devices and bridges discovered on the LAN. | （无） |
 | `android_device_use` | Choose the active device: an adb serial (channel='adb') or a bridge id/alias (channel='a11y'). | `device`: str = `None`、`channel`: str = `None` |
 | `android_bridge_discover` | Browse the LAN for bridges via mDNS, UDP beacon and adb forward. | `timeout`: float = `3.0`、`verify`: bool = `True` |
-| `android_bridge_pair` | Pin a bridge by host/port and validate the token shown on the phone screen. | `host`: str、`port`: int = `8765`、`token`: str = `None` |
+| `android_bridge_pair` | Pair a computer with the phone. Without token the phone shows a 拒绝/同意 prompt: approve once and this machine stays paired until revoked on the phone. wait=0 returns immediately with state=pending_user; the token is saved to ~/.config/android-mcp/bridge.json on approval. | `host`: str、`port`: int = `8765`、`token`: str = `None`、`client_id`: str = `None`、`wait`: float = `20.0` |
+| `android_bridge_pair_status` | Second half of an async pairing: poll request_id from android_bridge_pair(wait=0). On approved the token is saved and the bridge becomes active. | `host`: str、`port`: int、`request_id`: str |
+| `android_bridge_devices` | List the computers paired with the phone, with the entry ids used for revocation. | （无） |
+| `android_bridge_revoke` | Revoke a paired computer by entry_id, or every paired computer with all_devices=true. | `entry_id`: str = `None`、`all_devices`: bool = `False` |
 | `android_channel_state` | Report adb availability, bridge availability, adb_enabled, screen and foreground app. | （无） |
 | `android_set_adb_enabled` | Toggle USB debugging. Prefers the bridge (needs WRITE_SECURE_SETTINGS); falls back to adb shell, which cannot switch itself back on afterwards. | `enabled`: bool |
 | `android_permissions` | Permission snapshot from the bridge APK: gate state (accessibility), required/optional/guide items with granted flags and how each one is obtained. | （无） |
@@ -77,9 +80,27 @@ Browse the LAN for bridges via mDNS, UDP beacon and adb forward.
 
 ### `android_bridge_pair`
 
-Pin a bridge by host/port and validate the token shown on the phone screen.
+Pair a computer with the phone. Without token the phone shows a 拒绝/同意 prompt: approve once and this machine stays paired until revoked on the phone. wait=0 returns immediately with state=pending_user; the token is saved to ~/.config/android-mcp/bridge.json on approval.
 
-参数：`host`: str、`port`: int = `8765`、`token`: str = `None`
+参数：`host`: str、`port`: int = `8765`、`token`: str = `None`、`client_id`: str = `None`、`wait`: float = `20.0`
+
+### `android_bridge_pair_status`
+
+Second half of an async pairing: poll request_id from android_bridge_pair(wait=0). On approved the token is saved and the bridge becomes active.
+
+参数：`host`: str、`port`: int、`request_id`: str
+
+### `android_bridge_devices`
+
+List the computers paired with the phone, with the entry ids used for revocation.
+
+参数：（无）
+
+### `android_bridge_revoke`
+
+Revoke a paired computer by entry_id, or every paired computer with all_devices=true.
+
+参数：`entry_id`: str = `None`、`all_devices`: bool = `False`
 
 ### `android_channel_state`
 

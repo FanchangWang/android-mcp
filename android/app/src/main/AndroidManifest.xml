@@ -112,6 +112,14 @@
             android:launchMode="singleInstance"
             android:taskAffinity="com.androidmcp.bridge.permission"
             android:theme="@style/Theme.Bridge.Prompt" />
+
+        <activity
+            android:name=".PairRequestActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.androidmcp.bridge.pairing"
+            android:theme="@style/Theme.Bridge.Prompt" />
     </application>
 </manifest>
 

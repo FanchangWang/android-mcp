@@ -12,6 +12,7 @@ description: 通过 android-mcp MCP 服务操作一台真实 Android 手机—�
 1. `android_device_list`：有没有 adb 设备、局域网有没有发现桥。
 2. `android_channel_state`：`adb` / `a11y` 各自可用性、`adb_enabled`、屏幕状态、前台包名。
 3. `android_permissions`：只有 a11y 时先看 `gate`——`open` 才能操作；`locked` 先走 `android_permission_request(["accessibility"])`，让人去开。
+4. `a11y` 不可用且 `android_bridge_discover` 能看到手机：`android_bridge_pair(host, port)`，手机上点「同意」即可，之后长期有效；已配对的可 `android_bridge_devices` 查、`android_bridge_revoke` 撤销。
 
 不看状态就点，只会以 `adb_required` / `a11y_required` / `device_offline` 失败，白耗一轮。
 
@@ -92,7 +93,7 @@ android_wait_stable(quiet_ms=800, timeout_ms=10000)
 | `timeout` | 等待条件未满足 | 分辨「慢」还是「没发生」，必要时截图 |
 | `locked` | 锁屏 | `android_unlock`（无 PIN）；有 PIN 只能请人 |
 | `secure_window` | 页面禁止截屏 | 只读节点树，不要反复要图 |
-| `unauthorized` | 桥 token 不对 | token 只在手机屏幕，问用户要 |
+| `unauthorized` | 桥令牌不对或被撤销 | 先 `android_bridge_pair` 重新配对；`paired_revoked` 说明手机侧撤销了这台电脑 |
 | `adb_required` / `a11y_required` | 该操作需要另一条通道 | 换通道或补前提，别重试同一调用 |
 | `device_offline` | 两条都不可用 | `android_device_list` / `android_bridge_discover` |
 | `unsupported` | 参数或能力不支持 | 读 `detail`，换等价做法 |

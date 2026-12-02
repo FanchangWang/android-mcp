@@ -51,10 +51,24 @@ class BridgeChannel:
                 channel="a11y",
             )
         if response.status_code == 401:
+            code = ""
+            try:
+                payload = response.json()
+                if isinstance(payload, dict):
+                    code = str(payload.get("code") or "")
+            except Exception:
+                code = ""
+            if code == "paired_revoked":
+                raise McpError(
+                    Reason.UNAUTHORIZED,
+                    "this computer was revoked on the phone",
+                    next_action="run android_bridge_pair again; the phone will ask for confirmation",
+                    channel="a11y",
+                )
             raise McpError(
                 Reason.UNAUTHORIZED,
                 "bridge rejected the token",
-                next_action="read the token on the phone's bridge screen and set ANDROID_BRIDGE_TOKEN",
+                next_action="pair the phone (android_bridge_pair), or read the token on its bridge screen",
                 channel="a11y",
             )
         if response.status_code >= 400:
@@ -238,6 +252,42 @@ class BridgeChannel:
 
     def audio(self, mute: bool = True) -> dict[str, Any]:
         return self._post("/v1/audio", {"mute": bool(mute)})
+
+    # ---------------------------------------------------------------- pairing
+    def hello(self) -> dict[str, Any]:
+        """免令牌身份查询：只回答 id、别名、版本与是否支持配对。"""
+        return self._json("GET", "/v1/hello")
+
+    def pair_request(self, client_id: str, client_name: str) -> dict[str, Any]:
+        """Ask the phone to show the pairing prompt; the answer may be pending."""
+        response = self._request(
+            "POST",
+            "/v1/pair/request",
+            json={"client_id": client_id, "client_name": client_name},
+        )
+        return self._pair_payload(response, "/v1/pair/request")
+
+    def pair_status(self, request_id: str) -> dict[str, Any]:
+        response = self._request("GET", f"/v1/pair/status?{urlencode({'request_id': request_id})}")
+        return self._pair_payload(response, "/v1/pair/status")
+
+    def paired_devices(self) -> dict[str, Any]:
+        return self._json("GET", "/v1/pair/devices")
+
+    def revoke_paired(self, entry_id: str | None = None, all_devices: bool = False) -> dict[str, Any]:
+        payload: dict[str, Any] = {"all": True} if all_devices else {"entry_id": entry_id or ""}
+        return self._post("/v1/pair/revoke", payload)
+
+    @staticmethod
+    def _pair_payload(response: httpx.Response, path: str) -> dict[str, Any]:
+        """pending / denied 是配对状态而不是传输错误，原样返回给上层判断。"""
+        try:
+            data = response.json()
+        except Exception:
+            raise McpError(Reason.INTERNAL, f"bridge returned non-JSON for {path}", channel="a11y")
+        if not isinstance(data, dict):
+            raise McpError(Reason.INTERNAL, f"bridge returned unexpected payload for {path}", channel="a11y")
+        return data
 
     def state(self) -> dict[str, Any]:
         return self.health()

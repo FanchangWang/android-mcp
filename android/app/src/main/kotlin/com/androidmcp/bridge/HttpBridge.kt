@@ -48,6 +48,7 @@ class HttpBridge(context: Context, private val port: Int) {
         private set
 
     fun rotateToken(): String {
+        Prefs.rememberRevoked(context, Prefs.tokenHash(token))
         token = Prefs.rotateToken(context)
         return token
     }
@@ -95,28 +96,70 @@ class HttpBridge(context: Context, private val port: Int) {
             }
             val input = socket.getInputStream()
             val output = socket.getOutputStream()
-            val request = readRequest(input) ?: return
-            if (!authorised(request)) {
-                sendJson(output, 401, error("unauthorised: send the token shown on the phone"))
+            val request = try {
+                readRequest(input) ?: return
+            } catch (error: IOException) {
+                // 超长头、超长 body 等坏请求：记一笔就断开，不把异常抛进线程池。
+                Log.w(TAG, "bad request from ${socket.inetAddress}: ${error.message}")
                 return
             }
-            route(request, output)
+            val public = isPublic(request)
+            if (!public && authorised(request, socket.inetAddress) == null) {
+                val presented = request.headers["authorization"]
+                    ?.removePrefix("Bearer ")
+                    ?.trim()
+                    .orEmpty()
+                val revoked = presented.isNotEmpty() &&
+                    Prefs.isRevoked(context, Prefs.tokenHash(presented))
+                sendJson(
+                    output,
+                    401,
+                    error("unauthorised: pair this computer from the phone, or send the token shown on it")
+                        .put("code", if (revoked) "paired_revoked" else "unauthorised"),
+                )
+                return
+            }
+            route(request, output, socket.inetAddress)
         }
     }
 
     private fun trustedPeer(address: InetAddress?): Boolean =
         address != null && (address.isLoopbackAddress || address.isSiteLocalAddress)
 
-    private fun authorised(request: Request): Boolean {
-        val header = request.headers["authorization"] ?: return false
-        val expected = "Bearer $token"
-        return MessageDigest.isEqual(
-            header.toByteArray(StandardCharsets.UTF_8),
-            expected.toByteArray(StandardCharsets.UTF_8),
-        )
+    /** 不需要凭证的端点：发现、配对申请与配对查询，全部只吐非敏感状态。 */
+    private fun isPublic(request: Request): Boolean {
+        val path = request.target.split("?", limit = 2)[0].ifEmpty { "/" }
+        val get = request.method.equals("GET", ignoreCase = true)
+        val post = request.method.equals("POST", ignoreCase = true)
+        return (get && path == "/v1/hello") ||
+            (post && path == "/v1/pair/request") ||
+            (get && path == "/v1/pair/status")
     }
 
-    private fun route(request: Request, output: OutputStream) {
+    /**
+     * @return 命中的凭证标识：空串表示手机上的全局令牌，非空为白名单条目 id，
+     *         null 表示没有有效凭证。
+     */
+    private fun authorised(request: Request, peer: InetAddress): String? {
+        val header = request.headers["authorization"] ?: return null
+        val expected = "Bearer $token"
+        val raw = header.toByteArray(StandardCharsets.UTF_8)
+        if (MessageDigest.isEqual(raw, expected.toByteArray(StandardCharsets.UTF_8))) {
+            return ""
+        }
+        val presented = header.removePrefix("Bearer ").trim()
+        if (presented.isEmpty()) return null
+        val hash = Prefs.tokenHash(presented)
+        for (entry in Prefs.paired(context)) {
+            if (Prefs.hashEquals(hash, entry.tokenHash)) {
+                Prefs.touchPaired(context, entry.entryId, peer.hostAddress ?: "")
+                return entry.entryId
+            }
+        }
+        return null
+    }
+
+    private fun route(request: Request, output: OutputStream, peer: InetAddress) {
         val target = request.target.ifEmpty { "/" }
         val path = target.split("?", limit = 2)[0]
         val query = parseQuery(target)
@@ -124,6 +167,7 @@ class HttpBridge(context: Context, private val port: Int) {
         val post = request.method.equals("POST", ignoreCase = true)
 
         when {
+            get && path == "/v1/hello" -> respond(output) { hello() }
             get && path == "/v1/health" -> respond(output) { health() }
             get && path == "/v1/ui" -> respond(output) { ui() }
             get && path == "/v1/screenshot.png" -> screenshot(output)
@@ -149,6 +193,10 @@ class HttpBridge(context: Context, private val port: Int) {
             post && path == "/v1/permission/request" -> respond(output) { permissionRequest(request) }
             post && path == "/v1/permission/status" -> respond(output) { permissionStatus(request) }
             post && path == "/v1/audio" -> respond(output) { audio(request) }
+            post && path == "/v1/pair/request" -> respond(output) { pairRequest(request, peer) }
+            get && path == "/v1/pair/status" -> respond(output) { pairStatus(query, peer) }
+            get && path == "/v1/pair/devices" -> respond(output) { pairDevices() }
+            post && path == "/v1/pair/revoke" -> respond(output) { pairRevoke(request) }
             else -> sendJson(output, 404, error("unknown endpoint $path"))
         }
     }
@@ -190,7 +238,7 @@ class HttpBridge(context: Context, private val port: Int) {
             .put("ok", true)
             .put("id", Prefs.id(context))
             .put("alias", Prefs.alias(context))
-            .put("version", "1.3")
+            .put("version", versionName())
             .put("sdk", Build.VERSION.SDK_INT)
             .put("android", Build.VERSION.RELEASE)
             .put("model", Build.MODEL ?: "")
@@ -514,6 +562,127 @@ class HttpBridge(context: Context, private val port: Int) {
         return AudioControl.apply(context, mute)
     }
 
+    // ------------------------------------------------------------ pairing
+    /** 发现阶段用：不含屏幕内容与令牌，只回答「这台是谁、支持配对吗」。 */
+    private fun hello(): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("id", Prefs.id(context))
+        .put("alias", Prefs.alias(context))
+        .put("version", versionName())
+        .put("sdk", Build.VERSION.SDK_INT)
+        .put("pairing", true)
+        .put("paired", Prefs.paired(context).size)
+        .put("port", Prefs.port(context))
+
+    /** 真实安装版本，读包信息而不是写死常量，便于 PC 端判断要不要升级。 */
+    private fun versionName(): String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName?.toString().orEmpty()
+    } catch (ignored: Exception) {
+        ""
+    }
+
+    private fun pairRequest(request: Request, peer: InetAddress): JSONObject {
+        val body = jsonBody(request)
+        var clientId = body.optString("client_id", "").trim()
+        if (clientId.isEmpty()) clientId = body.optString("clientId", "").trim()
+        if (clientId.isEmpty()) clientId = "android-mcp"
+        var clientName = body.optString("client_name", "").trim()
+        if (clientName.isEmpty()) clientName = body.optString("clientName", "").trim()
+        if (clientName.isEmpty()) clientName = clientId
+        val ip = peer.hostAddress ?: ""
+
+        // 同一 client_id 已在白名单：不再弹窗，也不重发令牌——令牌只交一次。
+        val existing = Prefs.paired(context).firstOrNull { it.clientId == clientId }
+        if (existing != null) {
+            return JSONObject()
+                .put("ok", true)
+                .put("state", "approved")
+                .put("already_paired", true)
+                .put("entry_id", existing.entryId)
+                .put("note", "this client_id is already paired; revoke it on the phone before re-pairing")
+        }
+
+        val created = PairRequests.create(clientId, clientName, ip)
+        val id = created.id ?: return JSONObject()
+            .put("ok", false)
+            .put("code", "rate_limited")
+            .put("error", created.reason)
+        if (!created.reused) {
+            // 先登记再弹：页面在 onCreate 里读记录，登记必须已经发生。
+            PairRequestActivity.show(context, id)
+            PairRequestActivity.notifyPending(context, id, clientName, ip)
+        }
+        val record = PairRequests.record(id)
+        val state = record?.optString("state") ?: "pending_user"
+        return JSONObject()
+            .put("ok", true)
+            .put("request_id", id)
+            .put("state", state)
+            .put("reused", created.reused)
+            .put("client_id", clientId)
+            .put("client_name", clientName)
+            .put("ip", ip)
+            .put(
+                "remaining_ms",
+                if (record != null) maxOf(0L, record.optLong("deadline") - System.currentTimeMillis()) else 0L,
+            )
+            .put("poll", "/v1/pair/status")
+            .put("hint", "confirm on the phone within 30s")
+    }
+
+    /**
+     * `request_id` 就是这对凭证的全部凭据，只认创建它的那台电脑：
+     * 同网段的第三者即使猜中 id，也不能把令牌截走。
+     */
+    private fun pairStatus(query: Map<String, String>, peer: InetAddress): JSONObject {
+        val id = (query["request_id"] ?: query["requestId"] ?: "").trim()
+        if (id.isEmpty()) throw IllegalArgumentException("request_id is required")
+        val record = PairRequests.record(id)
+            ?: return JSONObject()
+                .put("ok", false)
+                .put("code", "not_found")
+                .put("error", "unknown request_id $id")
+        val creator = record.optString("ip")
+        if (creator.isNotEmpty() && creator != (peer.hostAddress ?: "")) {
+            return JSONObject()
+                .put("ok", false)
+                .put("code", "wrong_peer")
+                .put("error", "this request was created by another computer")
+        }
+        return PairRequests.poll(id)
+    }
+
+    private fun pairDevices(): JSONObject {
+        val devices = JSONArray()
+        for (entry in Prefs.paired(context)) {
+            devices.put(
+                JSONObject()
+                    .put("entry_id", entry.entryId)
+                    .put("client_id", entry.clientId)
+                    .put("client_name", entry.clientName)
+                    .put("ip_first", entry.ipFirst)
+                    .put("ip_last", entry.ipLast)
+                    .put("created", entry.created)
+                    .put("last_seen", entry.lastSeen),
+            )
+        }
+        return JSONObject().put("ok", true).put("count", devices.length()).put("devices", devices)
+    }
+
+    private fun pairRevoke(request: Request): JSONObject {
+        val body = jsonBody(request)
+        val all = body.optBoolean("all", false)
+        if (all) {
+            val count = Prefs.paired(context).size
+            Prefs.clearPaired(context)
+            return JSONObject().put("ok", true).put("removed", count).put("all", true)
+        }
+        val entryId = body.optString("entry_id", "").trim()
+        if (entryId.isEmpty()) throw IllegalArgumentException("entry_id or all=true is required")
+        val removed = Prefs.removePaired(context, entryId)
+        return JSONObject().put("ok", true).put("removed", if (removed) 1 else 0).put("entry_id", entryId)
+    }
+
     // ------------------------------------------------------------ plumbing
     private fun requireService(): BridgeAccessibilityService {
         return BridgeAccessibilityService.get()
@@ -575,6 +744,9 @@ class HttpBridge(context: Context, private val port: Int) {
 
     companion object {
         private const val TAG = "AndroidMcpBridge"
+
+        /** 请求体上限：所有 POST 都是小 JSON，4 MB 只是防一条巨包把 worker 撑爆。 */
+        private const val MAX_BODY_BYTES = 4 * 1024 * 1024
 
         private fun error(message: String?): JSONObject = JSONObject()
             .put("ok", false)
@@ -642,6 +814,7 @@ class HttpBridge(context: Context, private val port: Int) {
                 }
             }
             val length = parseInt(request.headers["content-length"], 0)
+            if (length > MAX_BODY_BYTES) throw IOException("request body too large: $length bytes")
             if (length > 0) {
                 val body = ByteArray(length)
                 var offset = 0

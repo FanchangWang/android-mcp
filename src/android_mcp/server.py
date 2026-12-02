@@ -53,9 +53,46 @@ def android_bridge_discover(timeout: float = 3.0, verify: bool = True) -> Any:
     return _call("bridge_discover", timeout=timeout, verify=verify)
 
 
-@server.tool(description="Pin a bridge by host/port and validate the token shown on the phone screen.", structured_output=False)
-def android_bridge_pair(host: str, port: int = 8765, token: str | None = None) -> Any:
-    return _call("bridge_pair", host=host, port=port, token=token)
+@server.tool(
+    description=(
+        "Pair a computer with the phone. Without token the phone shows a 拒绝/同意 prompt: approve once "
+        "and this machine stays paired until revoked on the phone. wait=0 returns immediately with "
+        "state=pending_user; the token is saved to ~/.config/android-mcp/bridge.json on approval."
+    ),
+    structured_output=False,
+)
+def android_bridge_pair(
+    host: str,
+    port: int = 8765,
+    token: str | None = None,
+    client_id: str | None = None,
+    wait: float = 20.0,
+) -> Any:
+    return _call("bridge_pair", host=host, port=port, token=token, client_id=client_id, wait=wait)
+
+
+@server.tool(
+    description=(
+        "Second half of an async pairing: poll request_id from android_bridge_pair(wait=0). "
+        "On approved the token is saved and the bridge becomes active."
+    ),
+    structured_output=False,
+)
+def android_bridge_pair_status(host: str, port: int, request_id: str) -> Any:
+    return _call("bridge_pair_status", host=host, port=port, request_id=request_id)
+
+
+@server.tool(description="List the computers paired with the phone, with the entry ids used for revocation.", structured_output=False)
+def android_bridge_devices() -> Any:
+    return _call("pair_devices")
+
+
+@server.tool(
+    description="Revoke a paired computer by entry_id, or every paired computer with all_devices=true.",
+    structured_output=False,
+)
+def android_bridge_revoke(entry_id: str | None = None, all_devices: bool = False) -> Any:
+    return _call("pair_revoke", entry_id=entry_id, all_devices=all_devices)
 
 
 @server.tool(description="Report adb availability, bridge availability, adb_enabled, screen and foreground app.", structured_output=False)

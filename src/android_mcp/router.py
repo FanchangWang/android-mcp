@@ -7,7 +7,9 @@ retry automatically — a duplicated tap is worse than a failed one.
 from __future__ import annotations
 
 import hashlib
+import socket
 import time
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable
@@ -17,7 +19,7 @@ from PIL import Image
 from .artifacts import ArtifactStore, describe_png
 from .channels.a11y import BridgeChannel
 from .channels.adb import AdbChannel
-from .config import Settings
+from .config import Settings, save_bridge_file
 from .discovery import discover
 from .errors import McpError, Reason, ok
 from .models import BridgeCandidate, Dump, ScreenInfo, UiNode
@@ -45,6 +47,15 @@ BATCH_TOOLS = {
     "set_adb_enabled", "permissions", "permission_request", "permission_status", "audio",
     "profile_get", "profile_set", "preflight", "probe", "device_list", "bridge_discover",
 }
+
+
+def _pair_note(state: str) -> str:
+    return {
+        "pending_user": "手机上还没点「同意」；让 App 在前台或从通知打开，再重试 android_bridge_pair",
+        "denied": "手机上点了「拒绝」，或 30 秒倒计时结束自动拒绝；60 秒后可再发起",
+        "expired": "30 秒内没确认，请求已作废；重新发起一次配对",
+        "failed_launch": "审批页没弹出；请在手机上打开 App，或授予通知权限后重试",
+    }.get(state, "配对没有完成")
 
 
 class Router:
@@ -205,6 +216,22 @@ class Router:
             raise exc
         return ok(serial=self.adb.serial, channel="adb")
 
+    @staticmethod
+    def _probe_hello(host: str, port: int) -> dict[str, Any]:
+        channel = BridgeChannel(host, port, None, 3)
+        try:
+            return channel.hello()
+        finally:
+            channel.close()
+
+    @staticmethod
+    def _probe_health(host: str, port: int, token: str, timeout: float = 4) -> dict[str, Any]:
+        channel = BridgeChannel(host, port, token, timeout)
+        try:
+            return channel.health()
+        finally:
+            channel.close()
+
     def bridge_discover(self, timeout: float = 3.0, verify: bool = True) -> dict[str, Any]:
         candidates = discover(
             adb_path=self.settings.adb_path, serial=self.settings.serial, timeout=timeout, include_adb_forward=True
@@ -212,11 +239,21 @@ class Router:
         entries: list[dict[str, Any]] = []
         for candidate in candidates:
             entry = candidate.model_dump()
+            # 免令牌的身份查询：能不能配对、是不是同一台，发现阶段就能看出来。
+            try:
+                entry["hello"] = self._probe_hello(candidate.host, candidate.port)
+            except McpError as exc:
+                entry["hello_error"] = exc.detail
+            entry["paired"] = bool(
+                self.settings.bridge_token
+                and self.settings.bridge_host == candidate.host
+                and self.settings.bridge_port == candidate.port
+            )
             if verify and self.settings.bridge_token:
                 try:
-                    entry["health"] = BridgeChannel(
-                        candidate.host, candidate.port, self.settings.bridge_token, 4
-                    ).health()
+                    entry["health"] = self._probe_health(
+                        candidate.host, candidate.port, self.settings.bridge_token
+                    )
                     entry["verified"] = True
                 except McpError as exc:
                     entry["verified"] = False
@@ -224,21 +261,185 @@ class Router:
             entries.append(entry)
         return ok(count=len(entries), candidates=entries)
 
-    def bridge_pair(self, host: str, port: int = 8765, token: str | None = None) -> dict[str, Any]:
-        token = token or self.settings.bridge_token
-        if not token:
-            raise McpError(Reason.UNAUTHORIZED, "token required", next_action="read the token on the phone")
+    def bridge_pair(
+        self,
+        host: str,
+        port: int = 8765,
+        token: str | None = None,
+        client_id: str | None = None,
+        wait: float = 20.0,
+    ) -> dict[str, Any]:
+        """配对一台电脑：带 token 走手工方式，不带则让手机弹一次确认。
+
+        手机端点「同意」后发下的令牌只在本机保存一次；同意即长期有效，
+        撤销在手机首页的「已配对的电脑」里做。
+        """
+        if token:
+            return self._pair_with_token(host, port, token)
+        return self._pair_by_request(host, port, client_id, wait)
+
+    def _pair_with_token(self, host: str, port: int, token: str) -> dict[str, Any]:
         channel = BridgeChannel(host, port, token, 6)
         try:
             info = channel.health()
         except McpError:
             channel.close()
             raise
+        return self._adopt(host, port, token, info, source="token")
+
+    def _adopt(
+        self,
+        host: str,
+        port: int,
+        token: str,
+        info: dict[str, Any],
+        source: str,
+    ) -> dict[str, Any]:
+        """落盘并切到这台桥；下次启动不用再配对。"""
+        save_bridge_file(
+            host=host,
+            port=port,
+            token=token,
+            client_id=self.settings.bridge_client_id,
+        )
         if self.bridge:
             self.bridge.close()
-        self.bridge = channel
+        self.settings = replace(
+            self.settings,
+            bridge_host=host,
+            bridge_port=port,
+            bridge_token=token,
+        )
+        self._bridge_retry_at = 0
+        self.bridge = BridgeChannel(host, port, token, self.settings.request_timeout)
         self.bridge_info = info
-        return ok(host=host, port=port, health=info, channel="a11y")
+        return ok(host=host, port=port, health=info, channel="a11y", paired=True, source=source)
+
+    def _pair_by_request(
+        self,
+        host: str,
+        port: int,
+        client_id: str | None,
+        wait: float,
+    ) -> dict[str, Any]:
+        client_id = client_id or self.settings.bridge_client_id
+        client_name = socket.gethostname() or client_id
+        anonymous = BridgeChannel(host, port, None, 8)
+        try:
+            try:
+                hello = anonymous.hello()
+            except McpError as exc:
+                if "404" in exc.detail:
+                    raise McpError(
+                        Reason.UNSUPPORTED,
+                        "this bridge build has no pairing endpoint",
+                        next_action="upgrade AndroidMcpBridge, or pass token= from the phone screen",
+                    )
+                hello = {}
+            if hello and not hello.get("pairing", False):
+                raise McpError(
+                    Reason.UNSUPPORTED,
+                    "this bridge build does not support pairing; read the token on the phone instead",
+                    next_action="upgrade AndroidMcpBridge, or pass token= to android_bridge_pair",
+                )
+            request = anonymous.pair_request(client_id, client_name)
+            if not request.get("ok"):
+                return ok(
+                    host=host,
+                    port=port,
+                    paired=False,
+                    state="rejected",
+                    code=request.get("code"),
+                    error=request.get("error"),
+                )
+            state = str(request.get("state") or "pending_user")
+            request_id = str(request.get("request_id") or "")
+            if state == "approved":
+                # 已配对但令牌不重发：本机有旧令牌就直接用，没有就让用户在手机上撤销后重配。
+                token = str(request.get("token") or "")
+                if token:
+                    return self._attach_paired(host, port, token)
+                if self.settings.bridge_token and self.settings.bridge_host == host:
+                    return self._pair_with_token(host, port, self.settings.bridge_token)
+                return ok(
+                    host=host,
+                    port=port,
+                    paired=True,
+                    state="approved",
+                    already_paired=True,
+                    note=(
+                        "this client_id is already paired but the token is not on this machine; "
+                        "revoke it on the phone and pair again"
+                    ),
+                )
+
+            status = request
+            deadline = time.time() + max(0.0, float(wait))
+            while state == "pending_user" and time.time() < deadline:
+                time.sleep(2.0)
+                status = anonymous.pair_status(request_id)
+                state = str(status.get("state") or state)
+            token = str(status.get("token") or "")
+            if state == "approved" and token:
+                return self._attach_paired(host, port, token)
+            return ok(
+                host=host,
+                port=port,
+                paired=False,
+                state=state,
+                request_id=request_id,
+                note=_pair_note(state),
+            )
+        finally:
+            anonymous.close()
+
+    def _attach_paired(
+        self,
+        host: str,
+        port: int,
+        token: str,
+    ) -> dict[str, Any]:
+        channel = BridgeChannel(host, port, token, 6)
+        try:
+            info = channel.health()
+        except McpError:
+            channel.close()
+            raise
+        return self._adopt(host, port, token, info, source="pair")
+
+    def bridge_pair_status(self, host: str, port: int, request_id: str) -> dict[str, Any]:
+        """异步配对的第二轮查询：手机已同意时顺手把令牌落盘。"""
+        channel = BridgeChannel(host, port, None, 5)
+        try:
+            status = channel.pair_status(str(request_id))
+        finally:
+            channel.close()
+        state = str(status.get("state") or "")
+        token = str(status.get("token") or "")
+        if state == "approved" and token:
+            return self._attach_paired(host, port, token)
+        return ok(
+            host=host,
+            port=port,
+            paired=False,
+            state=state,
+            request_id=request_id,
+            note=_pair_note(state),
+        )
+
+    def pair_devices(self) -> dict[str, Any]:
+        bridge = self.bridge_channel()
+        if bridge is None:
+            raise McpError(Reason.DEVICE_OFFLINE, "no bridge to list paired computers")
+        result = bridge.paired_devices()
+        return ok(channel="a11y", count=result.get("count", 0), devices=result.get("devices", []))
+
+    def pair_revoke(self, entry_id: str | None = None, all_devices: bool = False) -> dict[str, Any]:
+        bridge = self.bridge_channel()
+        if bridge is None:
+            raise McpError(Reason.DEVICE_OFFLINE, "no bridge to revoke paired computers")
+        result = bridge.revoke_paired(entry_id, all_devices)
+        return ok(channel="a11y", removed=result.get("removed", 0), all=all_devices, entry_id=entry_id)
 
     # ================================================================ state
     def state(self, refresh: bool = False) -> dict[str, Any]:

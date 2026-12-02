@@ -102,7 +102,7 @@
 ## 10. 工具注册与文档
 
 - [x] `server.py` 注册：`android_node_action`、`android_click_at`、`android_screenshot_crop`、`android_wait_stable`、`android_find_image`、`android_ocr`、`android_find_ocr_text`、`android_sms_list`；`android_tap` 增 `duration_ms`。
-- [x] `skills/android-mcp/SKILL.md` 更新新工具与新语义；`references/channels.md` 补能力矩阵；`references/tools.md` 由 `gen_skill_docs.py` 重新生成。
+- [x] `skills/android-mcp/SKILL.md` 更新新工具与新语义；`references/playbook.md` 补能力矩阵（原 `channels.md` / `troubleshooting.md` 已并入）；`references/tools.md` 由 `gen_skill_docs.py` 重新生成。
 - [x] README 的工具表与兼容性说明。
 - [x] 单元测试：`tests/test_uimodel.py`、`tests/test_coords.py`、`tests/test_vision.py`，共 29 用例，`python -m unittest discover -s tests -v` 全绿。
 - [x] `audit-android-compose` regression 报告落 `docs/audit/2026-12-03/`。

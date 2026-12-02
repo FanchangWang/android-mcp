@@ -35,16 +35,17 @@ class MainActivity : ComponentActivity() {
             address = "",
             port = 8765,
             a11yConnected = false,
-            notificationAccess = false,
-            secureSettings = false,
-            screenshotAvailable = false,
-            missingRequired = 0,
+            a11yReconnecting = false,
             token = "",
             muted = false,
             keepAwake = false,
             smsEnabled = false,
             permissions = emptyList(),
             selfTest = null,
+            deviceLine = "",
+            screenLine = "",
+            screenState = "",
+            appVersion = "",
         ),
     )
     private var selfTestReport by mutableStateOf<String?>(null)
@@ -95,16 +96,22 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         },
         requestPermission = { permission -> requestPermission(permission) },
-        recheck = {
-            refresh()
-            toast(if (uiState.gateOpen) "已就绪" else "仍然缺少无障碍服务")
-        },
         copyToken = { copyToken() },
         rotateToken = {
             BridgeService.serverInstance?.rotateToken() ?: Prefs.rotateToken(this)
             refresh()
             toast("令牌已轮换，记得更新 PC 侧 ANDROID_BRIDGE_TOKEN")
         },
+        startBridge = {
+            BridgeService.start(this)
+            refresh()
+            toast("桥服务已启动")
+        },
+        stopBridge = {
+            BridgeService.stop(this)
+            refresh()
+        },
+        selfTest = { runSelfTest() },
         toggleMute = {
             try {
                 AudioControl.apply(this, !AudioControl.muted(this))
@@ -135,27 +142,28 @@ class MainActivity : ComponentActivity() {
                 refresh()
             }
         },
-        selfTest = { runSelfTest() },
-        stopBridge = {
-            BridgeService.stop(this)
-            refresh()
-        },
     )
 
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (ignored: Exception) {
+        ""
+    }
+
     private fun refresh() {
+        val service = BridgeAccessibilityService.get()
+        val size = service?.screenSize()
+        val power = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val width = size?.get(0) ?: 0
+        val height = size?.get(1) ?: 0
         uiState = MainUi(
             gateOpen = Permissions.gate(this) == Permissions.GATE_OPEN,
             serviceRunning = BridgeService.running,
             address = Discovery.localAddress() ?: "无局域网地址",
             port = Prefs.port(this),
-            a11yConnected = BridgeAccessibilityService.get() != null,
-            notificationAccess = Permissions.granted(this, Permissions.NOTIFICATION_LISTENER),
-            secureSettings = SettingsToggles.canWriteSecureSettings(this),
-            screenshotAvailable = Build.VERSION.SDK_INT >= 30 &&
-                (BridgeAccessibilityService.get()?.canTakeScreenshot() == true),
-            missingRequired = Permissions.all().count {
-                Permissions.category(it) == "required" && !Permissions.granted(this, it)
-            },
+            a11yConnected = service != null,
+            a11yReconnecting = Permissions.accessibilityEnabled(this) && service == null,
             token = Prefs.token(this),
             muted = AudioControl.muted(this),
             keepAwake = Prefs.keepAwake(this),
@@ -169,8 +177,17 @@ class MainActivity : ComponentActivity() {
                 )
             },
             selfTest = selfTestReport,
-            a11yReconnecting = Permissions.accessibilityEnabled(this) &&
-                BridgeAccessibilityService.get() == null,
+            deviceLine = "${Build.MODEL ?: "未知机型"} · Android ${Build.VERSION.RELEASE}",
+            appVersion = versionName(),
+            screenLine = if (width > 0) {
+                "${width}×${height} · ${if (width > height) "横屏" else "竖屏"}"
+            } else {
+                "尚未读取（需要无障碍服务）"
+            },
+            screenState = buildString {
+                append(if (power?.isInteractive == true) "亮屏" else "息屏")
+                if (keyguard?.isKeyguardLocked == true) append(" · 已锁")
+            },
         )
     }
 

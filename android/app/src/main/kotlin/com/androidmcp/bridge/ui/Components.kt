@@ -2,13 +2,17 @@ package com.androidmcp.bridge.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -23,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.androidmcp.bridge.ui.theme.spacing
 
 @Composable
@@ -53,15 +58,38 @@ internal fun SectionCard(
     }
 }
 
+/**
+ * 行尾控件的统一尺寸：状态胶囊和按钮同高同宽，右侧才能对齐成一列。
+ *
+ * 48dp 同时是 Material 的最小触控高度；96dp 让「去设置」「已连接」这类
+ * 2~3 字标签不至于被文字宽度撑得忽宽忽窄。
+ */
+internal val RowControlHeight = 48.dp
+internal val RowControlMinWidth = 96.dp
+
 @Composable
 internal fun Pill(text: String, container: Color, content: Color) {
-    Surface(shape = CircleShape, color = container) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            color = content,
-            modifier = Modifier.padding(horizontal = MaterialTheme.spacing.sm, vertical = MaterialTheme.spacing.xs),
-        )
+    Surface(
+        shape = CircleShape,
+        color = container,
+        modifier = Modifier
+            .height(RowControlHeight)
+            .widthIn(min = RowControlMinWidth),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = MaterialTheme.spacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text,
+                style = MaterialTheme.typography.labelLarge,
+                color = content,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -127,17 +155,21 @@ internal fun KeyValueRow(label: String, value: String, valueColor: Color = Mater
     }
 }
 
+/**
+ * 状态胶囊。颜色只用 tertiary / surfaceContainer，和蓝色系的动作按钮分开：
+ * 青绿=已达成，灰=未达成；按钮那边才是蓝色 tonal 或描边。
+ */
 @Composable
 internal fun GrantedPill(granted: Boolean, yes: String = "已授予", no: String = "未授予") {
     Pill(
         text = if (granted) yes else no,
         container = if (granted) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.tertiaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerHighest
         },
         content = if (granted) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onTertiaryContainer
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },

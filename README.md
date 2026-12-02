@@ -137,12 +137,19 @@ adb shell pm grant com.androidmcp.bridge android.permission.WRITE_SECURE_SETTING
 
 ## 权限
 
-桥离了无障碍服务就是废的，所以 APK 用启动门自我约束：无障碍未连接时主界面隐藏所有可用操作，只给「去开启无障碍 / 重新检测」。`/v1/health` 报告 `gate` 和完整的 `granted` 表，`android_permissions` 返回全貌。
+桥离了无障碍服务就是废的，所以无障碍未开启时每个页面顶部都会出现一条横幅，写明「桥不可用」并给「去开启」；`/v1/health` 报告 `gate` 和完整的 `granted` 表，`android_permissions` 返回全貌。
 
-权限按「谁授」分两组，手机界面也分成两张卡：
+手机界面按「职责」分四页，不再把同一批权限在两个地方各说一遍：
 
-- **本机权限（`scope=local`）**：这台手机上 App 的权限，用户自己能给。未授予的行右侧直接给动作——能弹系统框的给「申请」，只能进设置页的给「去设置」，点一下就到对应入口。
-- **PC 可用能力（`scope=pc`）**：桥替电脑干活才需要的三项（`adb_wireless`、`developer_options`、`adb_pairing`）。它们改的是整台机器的调试开关、或要把配对码交给请求方，**只能由 PC 发 `/v1/permission/request`、用户在手机上确认**；界面只显示「已开放 / 未开放」，不给主动开启按钮。
+- **连接**：桥服务（运行状态、停止 / 启动、监听地址与端口）、无障碍服务（连接状态与入口）、PC 接入令牌（复制 / 轮换）、自检。
+- **本机能力**：属于这个 App 的权限，按用途分三组——读屏与操作、应用与文件、通知与系统。每行说明讲「开了这个 PC 能做什么」，不重复申请方式；未授予时右侧直接给动作——能弹系统框的给「申请」，只能进设置页的给「去设置」。
+- **PC 授权**：PC 能拿到的全部能力都列在这一页，分两组——「只能由 PC 发起」三项（`adb_wireless`、`developer_options`、`adb_pairing`）与「PC 也能申请」的本机能力（读屏、截图、通知、短信、悬浮窗…）。右侧只报「可用 / 不可用」，不给按钮；发起点在电脑那边，手机只负责确认。
+- **设备**：行为开关（静音媒体、屏幕常亮、短信读取，改的是这台手机当下的状态）与只读的设备信息（机型、屏幕、屏幕状态）。
+
+谁授的语义没有变：
+
+- **本机权限（`scope=local`）**：这台手机上 App 的权限，用户自己在手机界面点一下就能给。
+- **PC 可用能力（`scope=pc`）**：桥替电脑干活才需要的三项（`adb_wireless`、`developer_options`、`adb_pairing`）。它们改的是整台机器的调试开关、或要把配对码交给请求方，**只能由 PC 发 `/v1/permission/request`、用户在手机上确认**，所以界面只报状态、不提供主动开启的按钮。
 
 | 权限 | 类别 | 谁授 | 获得方式 |
 |---|---|---|---|
@@ -152,7 +159,7 @@ adb shell pm grant com.androidmcp.bridge android.permission.WRITE_SECURE_SETTING
 | `battery_optimization` | 可选 | local | `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 确认框（MIUI/HyperOS 会跳到厂商「耗电详情」页——选「无限制」） |
 | `notification_listener` | 可选 | local | 手动：通知使用权页面 |
 | `overlay` | 可选 | local | 手动：`ACTION_MANAGE_OVERLAY_PERMISSION` |
-| `app_list` | 可选 | local | 两层授权：manifest 的 `QUERY_ALL_PACKAGES`（安装即得）+ MIUI 13/HyperOS 另需的「获取应用列表」（`com.android.permission.GET_INSTALLED_APPS`，由系统弹框申请，选「始终允许」）。只给第一层时 `GET /v1/apps` 只能看到调用方自己 |
+| `app_list` | 可选 | local | 安装即得：`QUERY_ALL_PACKAGES` 是包可见性声明，装完就有、不弹框。小米 13/HyperOS 上系统另加一次「获取应用列表」（`com.android.permission.GET_INSTALLED_APPS`）弹框，选「始终允许」；**用户总共只看到这一次**，不肯给时 `GET /v1/apps` 只返回调用方自己 |
 | `file_access` | 可选 | local | 手动：`ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`（Android 11+，读写共享存储） |
 | `usage_stats` | 可选 | local | 手动：`ACTION_USAGE_ACCESS_SETTINGS`（使用情况访问，可看前台历史） |
 | `install_packages` | 可选 | local | 手动：`ACTION_MANAGE_UNKNOWN_APP_SOURCES`（无 ADB 也能装 APK，仍需系统确认框） |

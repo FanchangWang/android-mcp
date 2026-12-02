@@ -92,7 +92,8 @@ object Permissions {
         POST_NOTIFICATIONS, BATTERY -> "system_dialog"
         // 截屏跟着无障碍服务走，不需要单独申请。
         SCREENSHOT -> "none"
-        // 原生靠 QUERY_ALL_PACKAGES 安装即得；小米另有一层运行时权限，见 [appListPermission]。
+        // QUERY_ALL_PACKAGES 在清单里声明，安装即得、不弹框；小米/HyperOS 另有一次
+        // 「获取应用列表」系统弹框，用户总共只会看到这一次，见 [appListPermission]。
         APP_LIST -> "automatic"
         AUDIO_MUTE -> "automatic"
         ADB_WIRELESS, DEVELOPER_OPTIONS, ADB_PAIRING -> "manual"
@@ -119,18 +120,21 @@ object Permissions {
         else -> permission
     }
 
-    /** 显示在勾选框旁边，让用户知道交出去的是什么。 */
+    /** 显示在能力行下方，讲清「开了这个，PC 能做什么」，不重复获取方式。 */
     fun risk(permission: String): String = when (permission) {
         ACCESSIBILITY -> "可读取界面内容并代替你点击、滑动"
         SCREENSHOT -> "可查看你屏幕上的全部内容"
-        APP_LIST -> "可看到本机装了哪些应用（小米另需「获取应用列表」授权）"
+        APP_LIST -> "可看到本机装了哪些应用"
         FILE_ACCESS -> "可读写共享存储里的文件（截图、安装包、导出数据）"
         USAGE_STATS -> "可查看各应用的使用时长与最近前台应用"
         INSTALL_PACKAGES -> "可从本机文件或链接安装 APK"
         DND -> "可开关勿扰模式，静音通知与来电响铃"
         SMS -> "可读取短信内容（含验证码）"
+        POST_NOTIFICATIONS -> "桥的前台服务通知才可见，否则被系统隐掉、看不出它在跑"
+        BATTERY -> "系统不会在后台杀掉桥，长任务不会中途断"
         NOTIFICATION_LISTENER -> "可读取所有应用的通知内容"
-        OVERLAY -> "可在其他应用之上显示窗口"
+        OVERLAY -> "可在其他应用之上显示窗口（PC 发起的审批页靠它弹出来）"
+        AUDIO_MUTE -> "可把媒体音量静到 0，PC 跑播放类任务时不出声"
         ADB_WIRELESS -> "开启后同一局域网的电脑可调试本机"
         ADB_PAIRING -> "会把配对码交给请求方"
         DEVELOPER_OPTIONS -> "开发者总开关；关掉后无线调试与配对都用不了"
@@ -218,11 +222,14 @@ object Permissions {
     }
 
     /**
-     * 小米（MIUI 13+/HyperOS）在 [APP_LIST] 上叠的一层运行时权限：系统里叫「获取应用列表」，
+     * 小米（MIUI 13+/HyperOS）给 [APP_LIST] 加的系统运行时权限：系统里叫「获取应用列表」，
      * 定义在 com.lbe.security.miui 里。没授权时 `getInstalledApplications` 只返回调用方自己，
      * 表现为 `/v1/apps` 永远 count=1。
      *
-     * 返回 null 表示这台机器没这层管控（非小米 / 老版本），此时 QUERY_ALL_PACKAGES 就是全部。
+     * 清单里的 QUERY_ALL_PACKAGES 是包可见性声明，安装即生效、不弹框；所以用户在这台机器上
+     * 只会看到「获取应用列表」这一次授权，不是两次。
+     *
+     * 返回 null 表示这台机器没有这层管控（非小米 / 老版本），此时 QUERY_ALL_PACKAGES 就是全部。
      */
     fun appListPermission(context: Context): String? = try {
         val info = context.packageManager.getPermissionInfo(MIUI_APP_LIST_PERMISSION, 0)

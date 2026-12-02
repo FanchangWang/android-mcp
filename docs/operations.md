@@ -86,6 +86,25 @@ adb shell settings put secure enabled_accessibility_services com.androidmcp.brid
 
 ## 5. 发布与签名
 
+### 版本口径
+
+tag 与 Android 版本同名同格式（`X.Y.Z`，tag 带 `v` 前缀），**Android 版本只会等于或小于 tag**：
+
+| 本次改了什么 | tag | Android 版本 |
+|---|---|---|
+| 只改 Python / 文档 / skill | 递增，如 `v1.0.4` | 不动，仍是 `1.0.3`，APK 复用上一版 |
+| 改了 `android/` 代码 | 与 Android 版本一致，如 `v1.1.0` | `1.1.0`，必须与 tag 相同 |
+
+Android 版本不按「改一次涨一点」递增，而是在发布时一次性同步到项目整体 tag。记录位置是仓库根的 `android-version.properties`（`versionName=1.0.3`）——它在 `android/` 之外，所以只改 Python 或文档不会碰它，也不会触发 APK 重编译。
+
+改 Android 代码的发布：
+
+1. 改完 `android/` 代码先合并，`android-version.properties` 保持原值；
+2. 决定发 `vX.Y.Z` 时，把 `android-version.properties` 改成 `versionName=X.Y.Z` 并提交；
+3. 打 tag 并推送。
+
+`release.yml` 会拦住两种错：Android 版本大于 tag 直接失败；`android/` 子树有变化但 `android-version.properties` 与 tag 不一致也失败，并提示该改成什么。所以不会发出一个版本号错乱的包。
+
 打 tag 触发 CI，不用本地打包分发：
 
 ```bash
@@ -95,9 +114,9 @@ git tag v1.0.0 && git push origin v1.0.0
 `release.yml` 的动作：
 
 1. 算 `android/` 子树哈希（`git rev-parse HEAD:android`），与上一个 `v*` release 的 `android-tree.sha` 比对；
-2. 相同且上一个 release 有 APK → 复用那个 APK，不重复编译（release 正文写明复用自哪个 tag）；
+2. 相同且上一个 release 有 APK → 复用那个 APK，不重复编译（release 正文写明复用自哪个 tag、APK 版本仍是哪个）；
 3. 不同 → 用 CI 的 keystore 编译签名版，`apksigner verify` 通过才上传；
-4. `versionCode` 由 tag 现算（`major*10000 + minor*100 + patch`），不改 `build.gradle.kts`。
+4. `versionCode = major*10000 + minor*100 + patch`。编译时用 tag 的版本；复用 APK 时保留上一版的版本号，不按新 tag 重算。
 
 签名材料：`android/app/release.keystore` 随仓库公开（同签名才能覆盖安装），**口令不入库**——本地 `android/keystore.properties`（已忽略），CI 用 Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_ALIAS`。
 

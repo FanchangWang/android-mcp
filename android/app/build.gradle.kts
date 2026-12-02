@@ -16,7 +16,28 @@ if (keystorePropertiesFile.exists()) {
 fun signingValue(property: String, env: String, fallback: String? = null): String? =
     (keystoreProperties.getProperty(property) ?: System.getenv(env) ?: fallback)?.takeIf { it.isNotBlank() }
 
-// tag 发布时由 CI 注入 versionCode/versionName，避免每次手改这里。
+// 版本口径：tag 与 Android 版本同名同格式（X.Y.Z），Android 版本只会等于或小于 tag。
+// 仓库根的 android-version.properties 记录「最近一次发布过的 Android 版本」；只改
+// Python/文档时不动它（tag 前进、APK 版本不变），改 android/ 代码后要在下次打 tag 前
+// 把它一次改成该 tag。放在 android/ 之外，避免改版本号本身触发 APK 重编译。
+val versionProperties = Properties()
+val versionPropertiesFile = rootProject.projectDir.parentFile.resolve("android-version.properties")
+if (versionPropertiesFile.exists()) {
+    versionPropertiesFile.inputStream().use { versionProperties.load(it) }
+}
+
+fun codeOf(name: String): Int {
+    val parts = name.removePrefix("v").split(".")
+    val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
+    val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+    return major * 10000 + minor * 100 + patch
+}
+
+val recordedVersionName = (versionProperties.getProperty("versionName") ?: "0.0.0").removePrefix("v")
+val recordedVersionCode = codeOf(recordedVersionName)
+
+// tag 发布时由 CI 注入 versionCode/versionName；本地构建回落到 version.properties。
 val injectedVersionCode = (findProperty("versionCode") as String?) ?: System.getenv("ANDROID_VERSION_CODE")
 val injectedVersionName = (findProperty("versionName") as String?) ?: System.getenv("ANDROID_VERSION_NAME")
 
@@ -38,8 +59,8 @@ android {
         applicationId = "com.androidmcp.bridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = injectedVersionCode?.toIntOrNull() ?: 4
-        versionName = injectedVersionName?.removePrefix("v") ?: "1.3"
+        versionCode = injectedVersionCode?.toIntOrNull() ?: recordedVersionCode
+        versionName = injectedVersionName?.removePrefix("v") ?: recordedVersionName
     }
 
     signingConfigs {

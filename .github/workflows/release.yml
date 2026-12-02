@@ -30,14 +30,44 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           TREE="$(git rev-parse "HEAD:android")"
           VERSION="${TAG#v}"
-          MAJOR="$(echo "$VERSION" | cut -d. -f1)"; MAJOR="${MAJOR:-0}"
-          MINOR="$(echo "$VERSION" | cut -d. -f2)"; MINOR="${MINOR:-0}"
-          PATCH="$(echo "$VERSION" | cut -d. -f3)"; PATCH="${PATCH:-0}"
-          CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          code_of() {
+            local name="${1#v}"
+            local major minor patch
+            major="$(echo "$name" | cut -d. -f1)"; major="${major:-0}"
+            minor="$(echo "$name" | cut -d. -f2)"; minor="${minor:-0}"
+            patch="$(echo "$name" | cut -d. -f3)"; patch="${patch:-0}"
+            echo $(( major * 10000 + minor * 100 + patch ))
+          }
+          CODE="$(code_of "$VERSION")"
+          ANDROID_NAME="$(sed -n 's/^versionName=//p' android-version.properties | head -n1 | tr -d '[:space:]')"
+          ANDROID_NAME="${ANDROID_NAME#v}"
+          ANDROID_CODE="$(code_of "$ANDROID_NAME")"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tree=$TREE" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG tree=$TREE versionCode=$CODE"
+          echo "android_name=$ANDROID_NAME" >> "$GITHUB_OUTPUT"
+          echo "android_code=$ANDROID_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG tree=$TREE tagCode=$CODE android=$ANDROID_NAME androidCode=$ANDROID_CODE"
+
+      - name: Check the version policy
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TAG_CODE: ${{ steps.meta.outputs.code }}
+          ANDROID_NAME: ${{ steps.meta.outputs.android_name }}
+          ANDROID_CODE: ${{ steps.meta.outputs.android_code }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_NAME" ]; then
+            echo "::error::android-version.properties is missing versionName"
+            exit 1
+          fi
+          if [ "$ANDROID_CODE" -gt "$TAG_CODE" ]; then
+            echo "::error::Android $ANDROID_NAME 比 tag $TAG 大；Android 版本只能等于或小于 tag"
+            exit 1
+          fi
+          echo "ok: android $ANDROID_NAME ($ANDROID_CODE) <= tag $TAG ($TAG_CODE)"
 
       - name: Decide whether the previous APK can be reused
         id: decide
@@ -101,7 +131,9 @@ jobs:
         shell: bash
         env:
           TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
           CODE: ${{ steps.meta.outputs.code }}
+          ANDROID_NAME: ${{ steps.meta.outputs.android_name }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_FILE: app/release.keystore
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -111,6 +143,11 @@ jobs:
           ANDROID_VERSION_NAME: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
+          if [ "$ANDROID_NAME" != "$VERSION" ]; then
+            echo "::error::android/ 有改动，但 android-version.properties 仍是 $ANDROID_NAME；"
+            echo "::error::打 tag 前把它改成 $VERSION（改 Android 代码的发布必须让两者一致）"
+            exit 1
+          fi
           if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
             echo "ANDROID_KEYSTORE_BASE64 secret is missing" >&2
             exit 1
@@ -132,23 +169,31 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
           TREE: ${{ steps.meta.outputs.tree }}
-          CODE: ${{ steps.meta.outputs.code }}
+          TAG_CODE: ${{ steps.meta.outputs.code }}
+          ANDROID_NAME: ${{ steps.meta.outputs.android_name }}
+          ANDROID_CODE: ${{ steps.meta.outputs.android_code }}
           REUSE: ${{ steps.decide.outputs.reuse }}
           PREV: ${{ steps.decide.outputs.prev }}
         run: |
           set -euo pipefail
           printf '%s' "$TREE" > dist/android-tree.sha
+          if [ "$REUSE" = "true" ]; then
+            APK_NAME="$ANDROID_NAME"; APK_CODE="$ANDROID_CODE"
+          else
+            APK_NAME="${TAG#v}"; APK_CODE="$TAG_CODE"
+          fi
           cd dist
           sha256sum ./*.apk > SHA256SUMS
           {
             echo "## android-mcp $TAG"
             echo
-            echo "- versionCode: $CODE"
+            echo "- tag 版本: $TAG"
+            echo "- APK 版本: $APK_NAME（versionCode $APK_CODE；Android 版本只跟随 android/ 代码变化，且 ≤ tag）"
             echo "- android/ tree: \`$TREE\`"
             if [ "$REUSE" = "true" ]; then
-              echo "- APK: 复用自 $PREV（\`android/\` 子树与 $PREV 完全一致，未重新编译），内部版本号仍是 $PREV 的"
+              echo "- APK: 复用自 $PREV（\`android/\` 子树与 $PREV 完全一致，本次只发 Python/文档，APK 版本不变）"
             else
-              echo "- APK: 本次由 GitHub Actions 签名编译（keystore 取自仓库，口令取自 Secrets）"
+              echo "- APK: 本次由 GitHub Actions 签名编译（\`android/\` 有改动，APK 版本与 tag 一致）"
             fi
             echo
             echo "### 安装"

@@ -6,9 +6,13 @@ retry automatically — a duplicated tap is worse than a failed one.
 
 from __future__ import annotations
 
+import hashlib
 import time
 from io import BytesIO
+from pathlib import Path
 from typing import Any, Callable
+
+from PIL import Image
 
 from .artifacts import ArtifactStore, describe_png
 from .channels.a11y import BridgeChannel
@@ -26,6 +30,7 @@ from .uimodel import (
     parse_bridge_json,
     visible_text,
 )
+from .vision import match_template
 
 
 class Router:
@@ -40,6 +45,9 @@ class Router:
         self._state: dict[str, Any] = {}
         self._state_at = 0.0
         self._last_error: McpError | None = None
+        # screenshot_id → 这张图的事实（sha、尺寸、包名、采集时间、路径）。
+        # 只存在进程内；重启后旧 id 一律 unknown_screenshot，要求重新截图。
+        self._shots: dict[str, dict[str, Any]] = {}
 
     # ================================================================ devices
     def adb_channel(self) -> AdbChannel:
@@ -82,6 +90,32 @@ class Router:
             return channel
         self._bridge_retry_at = time.time() + 20
         return None
+
+    def _screen_for(self, channel: str) -> dict[str, Any]:
+        """按通道取屏幕事实。
+
+        `state()["screen"]` 是「adb 优先」的混合视图，多设备时会把另一台机器的
+        分辨率当成这台机器的；截图与点击校验必须用截图所在通道自己的数据。
+        """
+        state = self.state()
+        part = state.get(channel) or {}
+        if channel == "adb":
+            resolution = part.get("resolution") or {}
+            return {
+                "width": int(resolution.get("width") or 0),
+                "height": int(resolution.get("height") or 0),
+                "rotation": int(resolution.get("rotation") or 0),
+                "package": str(part.get("package") or ""),
+                "activity": str(part.get("activity") or ""),
+            }
+        payload = part.get("screen") or {}
+        return {
+            "width": int(payload.get("width") or 0),
+            "height": int(payload.get("height") or 0),
+            "rotation": int(payload.get("rotation") or 0),
+            "package": str(part.get("package") or ""),
+            "activity": str(part.get("activity") or ""),
+        }
 
     def device_list(self) -> dict[str, Any]:
         adb_devices: list[dict[str, str]] = []
@@ -381,6 +415,9 @@ class Router:
             assert self.bridge is not None
             payload = self.bridge.ui()
             root = parse_bridge_json(payload)
+            node_count = int(payload.get("nodeCount") or sum(1 for _ in iter_nodes(root)))
+            box = root.bounds
+            empty = bool(payload.get("emptyTree")) or node_count <= 1 or box.width * box.height == 0
             dump = Dump(
                 dump_id=str(payload.get("dumpId") or compute_dump_id(root)),
                 source="a11y",
@@ -390,11 +427,17 @@ class Router:
                 activity=str(payload.get("activity") or ""),
                 width=int(payload.get("width") or 0),
                 height=int(payload.get("height") or 0),
+                node_count=node_count,
+                truncated=bool(payload.get("truncated")),
+                truncation_reason=str(payload.get("truncationReason") or ""),
+                empty_tree=empty,
+                hint=str(payload.get("hint") or ""),
             )
             return dump
         channel_obj = self.adb_channel()
         root = channel_obj.ui_dump()
         info = channel_obj.screen_info()
+        node_count = sum(1 for _ in iter_nodes(root))
         return Dump(
             dump_id=compute_dump_id(root),
             source="adb",
@@ -404,6 +447,8 @@ class Router:
             activity=info.activity,
             width=info.width,
             height=info.height,
+            node_count=node_count,
+            empty_tree=node_count <= 1,
         )
 
     def ui_dump(self, package: str | None = None, save: bool = False) -> dict[str, Any]:
@@ -429,7 +474,12 @@ class Router:
             package=dump.package,
             activity=dump.activity,
             size={"width": dump.width, "height": dump.height},
-            node_count=sum(1 for _ in iter_nodes(dump.nodes[0])),
+            node_count=dump.node_count,
+            tree_ok=not dump.empty_tree,
+            empty_tree=dump.empty_tree,
+            truncated=dump.truncated,
+            truncation_reason=dump.truncation_reason,
+            hint=dump.hint,
             text_hint=dump.text_hint(),
             flat_text=dump.flat_text,
             nodes=[node.model_dump() for node in dump.nodes],
@@ -486,12 +536,33 @@ class Router:
             )
         path = self.artifacts.save_bytes(data, "shot") if save else None
 
-        screen = self.state().get("screen") or {}
+        screen = self._screen_for(chosen)
+        width = int(description.get("width") or 0)
+        height = int(description.get("height") or 0)
+        sha = hashlib.sha256(data).hexdigest()
+        screenshot_id = "s_" + sha[:10]
+        captured = time.time()
+        self._shots[screenshot_id] = {
+            "sha": sha,
+            "width": width,
+            "height": height,
+            "channel": chosen,
+            "package": str(screen.get("package") or ""),
+            "rotation": int(screen.get("rotation") or 0),
+            "at": captured,
+            "path": str(path) if path else None,
+            "region": list(region) if region else None,
+        }
         return ok(
             channel=chosen,
             secure=secure,
+            screenshot_id=screenshot_id,
+            sha256=sha,
             artifact=str(path) if path else None,
-            size={"width": description.get("width"), "height": description.get("height")},
+            size={"width": width, "height": height},
+            rotation=int(screen.get("rotation") or 0),
+            package=str(screen.get("package") or ""),
+            captured_at=int(captured),
             screen={"package": screen.get("package"), "activity": screen.get("activity")},
             warnings=warnings,
         )
@@ -582,6 +653,259 @@ class Router:
             },
         )
 
+    def wait_stable(
+        self,
+        package: str | None = None,
+        quiet_ms: int = 800,
+        timeout_ms: int = 10000,
+        interval_ms: int = 200,
+    ) -> dict[str, Any]:
+        """等页面稳定：连续 quiet_ms 内 (包名, 节点数, 可见文本) 不变。
+
+        不用 sleep 猜页面：开屏动画、转场、弹窗都表现为指纹在变；空树永远不算稳定。
+        """
+        chosen, _profile = self._select(package)
+        started = time.time()
+        deadline = started + max(0.5, timeout_ms / 1000)
+        interval = max(0.1, interval_ms / 1000)
+        previous: tuple[Any, ...] | None = None
+        stable_since = started
+        changes = 0
+        errors = 0
+        last_error = ""
+        last_dump: Dump | None = None
+        while time.time() < deadline:
+            probe_started = time.time()
+            try:
+                last_dump = self._dump_via(chosen)
+                errors = 0
+            except McpError as exc:
+                # 一次 dump 可能本身就要十几秒（uiautomator 在视频/安全窗口上会卡），
+                # 所以失败不能当瞬时抖动无限重试：两次仍失败就明确报出来。
+                errors += 1
+                last_error = f"{exc.reason.value}: {exc.detail}"
+                if errors >= 2 or time.time() >= deadline:
+                    return ok(
+                        channel=chosen,
+                        stable=False,
+                        reason="dump_failed",
+                        error=last_error,
+                        tree_ok=False,
+                        changed_times=changes,
+                        probe_ms=int((time.time() - probe_started) * 1000),
+                        waited_ms=int((time.time() - started) * 1000),
+                    )
+                time.sleep(interval)
+                continue
+            if last_dump.empty_tree:
+                return ok(
+                    channel=chosen,
+                    stable=False,
+                    reason="empty_tree",
+                    dump_id=last_dump.dump_id,
+                    tree_ok=False,
+                    changed_times=changes,
+                    waited_ms=int((time.time() - started) * 1000),
+                )
+            fingerprint = (
+                last_dump.package,
+                last_dump.activity,
+                last_dump.node_count,
+                tuple(last_dump.flat_text[:200]),
+            )
+            now = time.time()
+            if fingerprint != previous:
+                previous = fingerprint
+                stable_since = now
+                changes += 1
+            if now - stable_since >= quiet_ms / 1000:
+                return ok(
+                    channel=chosen,
+                    stable=True,
+                    dump_id=last_dump.dump_id,
+                    tree_ok=True,
+                    changed_times=changes,
+                    waited_ms=int((now - started) * 1000),
+                    text_hint=last_dump.text_hint(),
+                )
+            time.sleep(interval)
+        return ok(
+            channel=chosen,
+            stable=False,
+            reason="timeout",
+            dump_id=last_dump.dump_id if last_dump else None,
+            tree_ok=bool(last_dump and not last_dump.empty_tree),
+            changed_times=changes,
+            waited_ms=int((time.time() - started) * 1000),
+            text_hint=last_dump.text_hint() if last_dump else "",
+        )
+
+    def screenshot_crop(
+        self,
+        screenshot_id: str,
+        bbox: list[int],
+        padding: int = 0,
+    ) -> dict[str, Any]:
+        shot = self._shots.get(screenshot_id)
+        if not shot:
+            raise McpError(Reason.UNKNOWN_SCREENSHOT, f"unknown screenshot_id {screenshot_id}")
+        path = shot.get("path")
+        if not path or not Path(path).exists():
+            raise McpError(Reason.UNKNOWN_SCREENSHOT, "screenshot artifact is missing")
+        if len(bbox) != 4:
+            raise McpError(Reason.INTERNAL, "bbox must be [left, top, right, bottom]")
+        with Image.open(path) as image:
+            width, height = image.size
+            left = max(0, int(bbox[0]) - padding)
+            top = max(0, int(bbox[1]) - padding)
+            right = min(width, int(bbox[2]) + padding)
+            bottom = min(height, int(bbox[3]) + padding)
+            if right <= left or bottom <= top:
+                raise McpError(Reason.INTERNAL, f"bbox {bbox} is empty after clamping")
+            crop = image.crop((left, top, right, bottom))
+            buffer = BytesIO()
+            crop.save(buffer, format="PNG")
+        data = buffer.getvalue()
+        sha = hashlib.sha256(data).hexdigest()
+        crop_id = "c_" + sha[:10]
+        saved = self.artifacts.save_bytes(data, "crop")
+        return ok(
+            crop_id=crop_id,
+            screenshot_id=screenshot_id,
+            bbox=[left, top, right, bottom],
+            source_bbox=[int(v) for v in bbox],
+            size={"width": right - left, "height": bottom - top},
+            artifact=str(saved),
+            sha256=sha,
+        )
+
+    def find_image(
+        self,
+        screenshot_id: str,
+        template_path: str,
+        region: list[int] | None = None,
+        threshold: float = 0.85,
+        scales: list[float] | None = None,
+    ) -> dict[str, Any]:
+        shot = self._shots.get(screenshot_id)
+        if not shot:
+            raise McpError(Reason.UNKNOWN_SCREENSHOT, f"unknown screenshot_id {screenshot_id}")
+        path = shot.get("path")
+        if not path or not Path(path).exists():
+            raise McpError(Reason.UNKNOWN_SCREENSHOT, "screenshot artifact is missing")
+        template = Path(template_path).expanduser()
+        if not template.is_file():
+            raise McpError(Reason.TEMPLATE_NOT_FOUND, f"template not found: {template_path}")
+        if template.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+            raise McpError(Reason.UNSUPPORTED, "template must be png/jpg/webp")
+        matches = match_template(path, str(template), region, threshold, scales or [1.0])
+        return ok(
+            screenshot_id=screenshot_id,
+            template=str(template),
+            template_sha=hashlib.sha256(template.read_bytes()).hexdigest()[:16],
+            region=list(region) if region else None,
+            count=len(matches),
+            found=bool(matches),
+            matches=matches,
+            note="coordinates are original screenshot pixels; click them through android_click_at",
+        )
+
+    def ocr(
+        self,
+        screenshot_id: str,
+        region: list[int] | None = None,
+        min_confidence: float = 0.5,
+    ) -> dict[str, Any]:
+        shot = self._shots.get(screenshot_id)
+        if not shot:
+            raise McpError(Reason.UNKNOWN_SCREENSHOT, f"unknown screenshot_id {screenshot_id}")
+        path = shot.get("path")
+        if not path or not Path(path).exists():
+            raise McpError(Reason.UNKNOWN_SCREENSHOT, "screenshot artifact is missing")
+        from .ocr import recognise
+
+        try:
+            items = recognise(path, region=region, min_confidence=min_confidence)
+        except Exception as exc:
+            raise McpError(
+                Reason.OCR_UNAVAILABLE,
+                str(exc),
+                next_action="install OCR extras (`uv sync`) or fall back to ui_dump",
+            ) from exc
+        return ok(
+            screenshot_id=screenshot_id,
+            image_size={"width": shot["width"], "height": shot["height"]},
+            region=list(region) if region else None,
+            count=len(items),
+            items=items,
+        )
+
+    def find_ocr_text(
+        self,
+        text: str,
+        screenshot_id: str,
+        match_mode: str = "contains",
+        region: list[int] | None = None,
+        min_confidence: float = 0.5,
+    ) -> dict[str, Any]:
+        result = self.ocr(screenshot_id, region=region, min_confidence=min_confidence)
+        needle = text.strip()
+        items = []
+        for item in result["items"]:
+            value = str(item.get("text") or "")
+            if match_mode == "exact":
+                matched = value.strip() == needle
+            elif match_mode == "regex":
+                import re
+
+                matched = bool(re.search(needle, value))
+            else:
+                matched = needle.lower() in value.lower()
+            if matched:
+                items.append(item)
+        result["query"] = text
+        result["match_mode"] = match_mode
+        result["items"] = items
+        result["count"] = len(items)
+        result["found"] = bool(items)
+        return result
+
+    def sms_list(
+        self,
+        since_id: int = 0,
+        limit: int = 20,
+        unread_only: bool = False,
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        chosen, _profile = self._select(package)
+        if chosen != "a11y":
+            raise McpError(Reason.A11Y_REQUIRED, "sms_list needs the accessibility bridge")
+        assert self.bridge is not None
+        payload = self.bridge.sms(since_id=since_id, limit=limit, unread_only=unread_only)
+        if not payload.get("ok"):
+            code = str(payload.get("code") or "")
+            if code == "sms_disabled":
+                raise McpError(
+                    Reason.PERMISSION_REQUIRED,
+                    "SMS reading is switched off on the phone",
+                    next_action="enable the SMS switch in the bridge app settings",
+                    channel="a11y",
+                )
+            if code == "permission_required":
+                raise McpError(
+                    Reason.PERMISSION_REQUIRED,
+                    "READ_SMS is not granted",
+                    next_action="grant READ_SMS through android_permission_request",
+                    channel="a11y",
+                )
+            raise McpError(Reason.INTERNAL, str(payload.get("error") or "sms query failed"), channel="a11y")
+        return ok(
+            channel="a11y",
+            count=int(payload.get("count") or 0),
+            items=payload.get("items") or [],
+            note=payload.get("note"),
+        )
+
     def screen_info(self) -> dict[str, Any]:
         state = self.state(refresh=True)
         return ok(
@@ -663,6 +987,7 @@ class Router:
         index: int = 0,
         exact: bool = False,
         package: str | None = None,
+        duration_ms: int = 100,
     ) -> dict[str, Any]:
         self._ensure_awake()
         container = None
@@ -689,17 +1014,139 @@ class Router:
                         channel=chosen,
                         data={"dump_id": dump.dump_id},
                     )
+        applied: dict[str, Any] = {}
         if chosen == "a11y":
             assert self.bridge is not None
-            self.bridge.tap(int(x), int(y))
+            applied = self.bridge.tap(int(x), int(y), duration_ms) or {}
         else:
             self.adb_channel().tap(int(x), int(y))
+        real_duration = int(applied.get("duration") or duration_ms)
         return ok(
             channel=chosen,
             dump_id=dump.dump_id if dump else None,
-            tapped={"x": int(x), "y": int(y), "node": info, "bounds": container},
+            tapped={
+                "x": int(x),
+                "y": int(y),
+                "node": info,
+                "bounds": container,
+                "duration_ms": real_duration,
+            },
             screen={"text_hint": dump.text_hint()} if dump else None,
         )
+
+    def node_action(
+        self,
+        ref: str,
+        action: str,
+        dump_id: str = "",
+        text: str | None = None,
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        """原生 Accessibility Action：不注入手势，因此不受底部手势区/长按判定影响。"""
+        chosen, profile = self._select(package)
+        if chosen != "a11y":
+            raise McpError(
+                Reason.A11Y_REQUIRED,
+                "node_action needs the accessibility bridge",
+                next_action="start the accessibility service, or use android_tap for a coordinate click",
+                channel=chosen,
+            )
+        if profile.a11y_policy == "forbidden":
+            raise McpError(Reason.A11Y_FORBIDDEN_BY_PROFILE, "node_action is disabled by the package profile")
+        assert self.bridge is not None
+        result = self.bridge.node_action(dump_id, ref, action, text)
+        if not result.get("ok"):
+            code = str(result.get("code") or "internal")
+            reason = {
+                "stale_dump": Reason.STALE_DUMP,
+                "not_found": Reason.NOT_FOUND,
+                "node_not_actionable": Reason.UNSUPPORTED,
+                "node_disabled": Reason.UNSUPPORTED,
+                "unsupported": Reason.UNSUPPORTED,
+            }.get(code, Reason.INTERNAL)
+            raise McpError(
+                reason,
+                str(result.get("error") or code),
+                channel="a11y",
+                next_action="re-run android_ui_dump and resolve the target again" if code == "stale_dump" else None,
+                data={"code": code, "dump_id": result.get("dumpId")},
+            )
+        return ok(
+            channel="a11y",
+            dump_id=result.get("dumpId"),
+            ref=ref,
+            used_ref=result.get("usedRef") or ref,
+            hops=int(result.get("hops") or 0),
+            action=action,
+            node={"ref": ref, "text": text or ""} if text else {"ref": ref},
+        )
+
+    def click_at(
+        self,
+        x: int,
+        y: int,
+        screenshot_id: str,
+        package: str | None = None,
+        max_age_s: float = 30.0,
+        duration_ms: int = 100,
+    ) -> dict[str, Any]:
+        """有快照保护的坐标点击：旧图、换包、换尺寸、越界一律拒绝。"""
+        shot = self._shots.get(screenshot_id)
+        if not shot:
+            raise McpError(
+                Reason.UNKNOWN_SCREENSHOT,
+                f"unknown or expired screenshot_id {screenshot_id}",
+                next_action="take a fresh screenshot and pass its screenshot_id",
+            )
+        age = time.time() - float(shot["at"])
+        if max_age_s and age > max_age_s:
+            raise McpError(
+                Reason.STALE_OBSERVATION,
+                f"screenshot is {age:.1f}s old (limit {max_age_s:.0f}s)",
+                next_action="take a fresh screenshot before clicking",
+                data={"screenshot_id": screenshot_id, "age_s": round(age, 1)},
+            )
+        if shot.get("region"):
+            raise McpError(Reason.STALE_OBSERVATION, "cropped screenshots cannot be used for clicks")
+        screen = self._screen_for(str(shot.get("channel") or "a11y"))
+        width = int(shot["width"] or 0)
+        height = int(shot["height"] or 0)
+        if width <= 0 or height <= 0:
+            raise McpError(Reason.STALE_OBSERVATION, "screenshot has no usable size")
+        if not (0 <= x < width and 0 <= y < height):
+            raise McpError(
+                Reason.STALE_OBSERVATION,
+                f"({x},{y}) is outside the screenshot {width}x{height}",
+            )
+        current_w = int(screen.get("width") or 0)
+        current_h = int(screen.get("height") or 0)
+        tap_x, tap_y = int(x), int(y)
+        mapped: dict[str, Any] | None = None
+        if current_w and current_h:
+            # 方向翻转意味着旋转了：图片坐标已经不属于当前屏幕。
+            if (current_w > current_h) != (width > height):
+                raise McpError(
+                    Reason.STALE_OBSERVATION,
+                    f"screen rotated: screenshot {width}x{height}, screen {current_w}x{current_h}",
+                )
+            if current_w != width or current_h != height:
+                # 桥截图常是物理分辨率，input 走兼容分辨率；按比例换算是正确的，
+                # 直接拒绝会让 click_at 在 compat 缩放的设备上永远不可用。
+                tap_x = round(x * current_w / width)
+                tap_y = round(y * current_h / height)
+                mapped = {"from": [x, y], "to": [tap_x, tap_y], "screen": [current_w, current_h]}
+        current_pkg = str(screen.get("package") or "")
+        if package and current_pkg and current_pkg != package:
+            raise McpError(
+                Reason.STALE_OBSERVATION,
+                f"foreground package is {current_pkg}, expected {package}",
+            )
+        result = self.tap(x=tap_x, y=tap_y, package=package, duration_ms=duration_ms)
+        result["screenshot_id"] = screenshot_id
+        result["age_s"] = round(age, 1)
+        if mapped:
+            result["tapped"] = {**result.get("tapped", {}), "mapped": mapped}
+        return result
 
     def long_press(
         self,

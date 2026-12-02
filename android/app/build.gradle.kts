@@ -38,8 +38,8 @@ android {
         applicationId = "com.androidmcp.bridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = injectedVersionCode?.toIntOrNull() ?: 2
-        versionName = injectedVersionName?.removePrefix("v") ?: "1.1"
+        versionCode = injectedVersionCode?.toIntOrNull() ?: 3
+        versionName = injectedVersionName?.removePrefix("v") ?: "1.2"
     }
 
     signingConfigs {
@@ -95,6 +95,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview:1.12.1")
     implementation("androidx.compose.foundation:foundation:1.12.1")
     implementation("androidx.compose.material3:material3:1.4.0")
+    // Material Icons 停在 1.7.8 后不再单独发版；只是 ImageVector 数据集，与 1.12 运行时兼容。
+    implementation("androidx.compose.material:material-icons-core:1.7.8")
     debugImplementation("androidx.compose.ui:ui-tooling:1.12.1")
 }
 

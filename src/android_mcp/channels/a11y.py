@@ -97,8 +97,46 @@ class BridgeChannel:
     def gesture(self, strokes: list[dict[str, Any]]) -> dict[str, Any]:
         return self._post("/v1/gesture", {"strokes": strokes})
 
-    def tap(self, x: int, y: int) -> dict[str, Any]:
-        return self._post("/v1/tap", {"x": int(x), "y": int(y)})
+    def tap(self, x: int, y: int, duration_ms: int = 100) -> dict[str, Any]:
+        return self._post("/v1/tap", {"x": int(x), "y": int(y), "duration": int(duration_ms)})
+
+    def node_action(
+        self,
+        dump_id: str,
+        ref: str,
+        action: str,
+        text: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"dumpId": dump_id, "ref": ref, "action": action}
+        if text is not None:
+            payload["text"] = text
+        response = self._request("POST", "/v1/node/action", json=payload)
+        try:
+            data = response.json()
+        except Exception:
+            raise McpError(Reason.INTERNAL, "bridge returned non-JSON", channel="a11y")
+        if not isinstance(data, dict):
+            raise McpError(Reason.INTERNAL, "bridge returned unexpected payload", channel="a11y")
+        return data
+
+    def sms(
+        self,
+        since_id: int = 0,
+        limit: int = 20,
+        unread_only: bool = False,
+    ) -> dict[str, Any]:
+        params = {"limit": str(int(limit))}
+        if since_id:
+            params["since_id"] = str(int(since_id))
+        if unread_only:
+            params["unread_only"] = "1"
+        # 不走 _json：sms_disabled / permission_required 是能力状态，不是传输错误，
+        # 交给上层映射成可判断的 reason。
+        response = self._request("GET", f"/v1/sms?{urlencode(params)}")
+        data = response.json()
+        if not isinstance(data, dict):
+            raise McpError(Reason.INTERNAL, "bridge returned non-JSON", channel="a11y")
+        return data
 
     def long_press(self, x: int, y: int, duration_ms: int = 600) -> dict[str, Any]:
         return self._post("/v1/longpress", {"x": int(x), "y": int(y), "duration": int(duration_ms)})

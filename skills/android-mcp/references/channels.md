@@ -14,6 +14,13 @@
 | 能力 | adb | a11y | 说明 |
 |---|---|---|---|
 | dump / find / tap / long_press / swipe / key / scroll | ✅ | ✅ | 首选 adb，快且稳 |
+| `node_action`（原生 Accessibility Action） | ❌ | ✅ | 不注入手势，底部手势区、长按判定、WebView 里比坐标点击可靠；要求 `dump_id` 与 `ref` 同源 |
+| `wait_stable` | ✅ | ✅ | 界面指纹不变即稳定；adb 的 uiautomator 在视频/安全窗口上可能一次就要十几秒甚至失败 |
+| `screenshot` + `screenshot_id` | ✅ | ✅ | 信封带 `sha256`/`size`/`rotation`/`package`；`click_at` 校验这些值 |
+| `screenshot_crop` | ✅ | ✅ | 纯本地裁剪，不需要设备 |
+| `find_image`（OpenCV 模板匹配） | ✅ | ✅ | 纯本地读图；坐标是原图像素，交给 `click_at` |
+| `ocr` / `find_ocr_text`（RapidOCR） | ✅ | ✅ | 纯本地；树为空（WebView）时的兜底 |
+| `sms_list`（只读收件箱） | ❌ | ✅ | 需手机开关 + `READ_SMS`；正文不写桥日志 |
 | 输入中文等非 ASCII | ⚠️ | ✅ | adb 的 `input text` 只吃 ASCII，router 会自动改走 a11y |
 | 多指手势 | ⚠️ 降级 | ✅ | adb 会拆成线性 swipe，并在 `warnings` 里说明 |
 | 截图 | ✅ | ✅ | 禁截页（`secure_window`）两边都拿不到 |

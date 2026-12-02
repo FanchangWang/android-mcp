@@ -37,9 +37,13 @@ class UiNode(BaseModel):
     cls: str = ""
     bounds: Bounds
     clickable: bool = False
+    long_clickable: bool = False
     enabled: bool = True
     checked: bool = False
     editable: bool = False
+    input_type: int = 0
+    actions: list[str] = Field(default_factory=list)
+    action_ids: list[int] = Field(default_factory=list)
     scrollable: bool = False
     visible: bool = True
     children: list["UiNode"] = Field(default_factory=list)
@@ -53,8 +57,12 @@ class UiNode(BaseModel):
             "cls": self.cls.split(".")[-1],
             "bounds": self.bounds.as_list(),
             "clickable": self.clickable,
+            "long_clickable": self.long_clickable,
             "enabled": self.enabled,
             "editable": self.editable,
+            "input_type": self.input_type,
+            "actions": self.actions,
+            "action_ids": self.action_ids,
             "checked": self.checked,
         }
 
@@ -68,6 +76,11 @@ class Dump(BaseModel):
     activity: str = ""
     width: int = 0
     height: int = 0
+    node_count: int = 0
+    truncated: bool = False
+    truncation_reason: str = ""
+    empty_tree: bool = False
+    hint: str = ""
 
     def text_hint(self, limit: int = 8) -> str:
         return " | ".join(self.flat_text[:limit])

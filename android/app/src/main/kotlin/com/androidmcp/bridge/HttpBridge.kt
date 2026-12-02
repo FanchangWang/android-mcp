@@ -132,6 +132,8 @@ class HttpBridge(context: Context, private val port: Int) {
                 respond(output) { JSONObject().put("ok", true).put("items", NotificationRelayService.snapshot(limit)) }
             }
             post && path == "/v1/tap" -> respond(output) { tap(request) }
+            post && path == "/v1/node/action" -> respond(output) { nodeAction(request) }
+            get && path == "/v1/sms" -> respond(output) { sms(query) }
             post && path == "/v1/longpress" -> respond(output) { longPress(request) }
             post && path == "/v1/swipe" -> respond(output) { swipe(request) }
             post && path == "/v1/gesture" -> respond(output) { gesture(request) }
@@ -188,7 +190,7 @@ class HttpBridge(context: Context, private val port: Int) {
             .put("ok", true)
             .put("id", Prefs.id(context))
             .put("alias", Prefs.alias(context))
-            .put("version", "1.1")
+            .put("version", "1.2")
             .put("sdk", Build.VERSION.SDK_INT)
             .put("android", Build.VERSION.RELEASE)
             .put("model", Build.MODEL ?: "")
@@ -205,6 +207,9 @@ class HttpBridge(context: Context, private val port: Int) {
             .put("adbEnabled", adbEnabled())
             .put("gate", Permissions.gate(context))
             .put("muted", AudioControl.muted(context))
+            .put("tapDurationMs", 100)
+            .put("smsEnabled", Prefs.smsEnabled(context))
+            .put("ocr", false)
             .put("granted", granted)
     }
 
@@ -232,9 +237,44 @@ class HttpBridge(context: Context, private val port: Int) {
     private fun tap(request: Request): JSONObject {
         val body = jsonBody(request)
         val service = requireService()
-        val ok = synchronized(deviceLock) { service.tap(body.getInt("x"), body.getInt("y"), 50) }
+        // 100ms 是「点」的安全区：更短在部分 ROM 上不响应，更长会被判成长按/滑动起手。
+        val duration = body.optLong("duration", 100).coerceIn(60L, 300L)
+        val ok = synchronized(deviceLock) { service.tap(body.getInt("x"), body.getInt("y"), duration) }
         if (!ok) throw IllegalStateException("tap was cancelled by the system")
-        return JSONObject().put("ok", true)
+        return JSONObject().put("ok", true).put("duration", duration)
+    }
+
+    private fun nodeAction(request: Request): JSONObject {
+        val body = jsonBody(request)
+        val service = requireService()
+        val text = body.optString("text", "").ifEmpty { null }
+        return synchronized(deviceLock) {
+            service.nodeAction(
+                dumpId = body.optString("dumpId", ""),
+                ref = body.getString("ref"),
+                action = body.getString("action"),
+                text = text,
+            )
+        }
+    }
+
+    private fun sms(query: Map<String, String>): JSONObject {
+        if (!Prefs.smsEnabled(context)) {
+            return JSONObject()
+                .put("ok", false)
+                .put("code", "sms_disabled")
+                .put("error", "SMS reading is switched off on the phone; enable it in the bridge app first")
+        }
+        if (!Permissions.granted(context, Permissions.SMS)) {
+            return JSONObject()
+                .put("ok", false)
+                .put("code", "permission_required")
+                .put("error", "READ_SMS is not granted")
+        }
+        val sinceId = parseInt(query["since_id"], 0).toLong()
+        val limit = parseInt(query["limit"], 20)
+        val unreadOnly = isTruthy(query["unread_only"])
+        return SmsReader.query(context, sinceId, limit, unreadOnly)
     }
 
     private fun longPress(request: Request): JSONObject {

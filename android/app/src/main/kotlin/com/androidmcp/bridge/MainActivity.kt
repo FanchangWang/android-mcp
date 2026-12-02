@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
             token = "",
             muted = false,
             keepAwake = false,
+            smsEnabled = false,
             permissions = emptyList(),
             selfTest = null,
         ),
@@ -50,6 +51,15 @@ class MainActivity : ComponentActivity() {
 
     private val notificationLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+
+    private val smsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                Prefs.setSmsEnabled(this, false)
+                toast("未授予短信权限，已关闭短信读取")
+            }
+            refresh()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,6 +140,22 @@ class MainActivity : ComponentActivity() {
             refresh()
             toast(if (next) "已开启常亮" else "已关闭常亮")
         },
+        toggleSms = { enabled ->
+            if (!enabled) {
+                Prefs.setSmsEnabled(this, false)
+                refresh()
+                toast("已关闭短信读取")
+            } else if (Permissions.granted(this, Permissions.SMS)) {
+                Prefs.setSmsEnabled(this, true)
+                refresh()
+                toast("已开启短信读取")
+            } else {
+                // 先记下意图，再走系统授权；被拒时回调里回滚，开关不会假装已开。
+                Prefs.setSmsEnabled(this, true)
+                smsLauncher.launch(android.Manifest.permission.READ_SMS)
+                refresh()
+            }
+        },
         selfTest = { runSelfTest() },
         stopBridge = {
             BridgeService.stop(this)
@@ -154,6 +180,7 @@ class MainActivity : ComponentActivity() {
             token = Prefs.token(this),
             muted = AudioControl.muted(this),
             keepAwake = Prefs.keepAwake(this),
+            smsEnabled = Prefs.smsEnabled(this),
             permissions = Permissions.all().map {
                 PermissionLine(id = it, label = Permissions.label(it), granted = Permissions.granted(this, it))
             },

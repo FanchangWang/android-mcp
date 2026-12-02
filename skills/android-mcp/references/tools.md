@@ -2,7 +2,7 @@
 
 # 工具清单
 
-共 40 个工具。全部返回一个信封：成功 `{"ok": true, ...}`，失败 `{"ok": false, "reason": "...", "detail": "...", "next_action": "..."}`。参数名与类型见下表，必填项没有默认值。
+共 48 个工具。全部返回一个信封：成功 `{"ok": true, ...}`，失败 `{"ok": false, "reason": "...", "detail": "...", "next_action": "..."}`。参数名与类型见下表，必填项没有默认值。
 
 | 工具 | 说明 | 参数 |
 |---|---|---|
@@ -16,12 +16,20 @@
 | `android_permission_request` | Ask the phone for permissions. One popup lists the whole batch, the user ticks what they allow, and the phone then walks the runtime dialogs and settings screens. Returns request_id to poll. | `permissions`: list[str]、`reason`: str = `''`、`client_id`: str = `None` |
 | `android_permission_status` | Poll a permission request: state (pending_user/finished/aborted) plus per-item results and summary. | `request_id`: str |
 | `android_audio` | Mute or unmute the media stream on the phone (ringtone and alarms untouched). Bridge only. | `mute`: bool = `True` |
+| `android_sms_list` | Read the SMS inbox (read-only, never sends). Needs the bridge SMS switch on AND READ_SMS granted. Body text is returned to the caller but never written to the bridge log. | `since_id`: int = `0`、`limit`: int = `20`、`unread_only`: bool = `False`、`package`: str = `None` |
 | `android_screenshot` | Capture a PNG. Returns the image plus an envelope with artifact path and secure/blank flag. | `package`: str = `None`、`region`: list[int] = `None` |
+| `android_screenshot_crop` | Crop a saved screenshot by [left, top, right, bottom] and return the crop artifact plus crop_id. | `screenshot_id`: str、`bbox`: list[int]、`padding`: int = `0` |
+| `android_find_image` | Find a template image inside a screenshot with OpenCV (multi-scale, NMS-deduped). Returns every match's bbox/center in original screenshot pixels, best first. | `screenshot_id`: str、`template_path`: str、`region`: list[int] = `None`、`threshold`: float = `0.85`、`scales`: list[float] = `None` |
+| `android_ocr` | OCR a screenshot (RapidOCR, bundled models) and return text lines with bbox/center/confidence. This is the fallback for WebView screens whose accessibility tree is empty. | `screenshot_id`: str、`region`: list[int] = `None`、`min_confidence`: float = `0.5` |
+| `android_find_ocr_text` | OCR a screenshot and keep only lines matching text (match_mode: contains\|exact\|regex). | `text`: str、`screenshot_id`: str、`match_mode`: str = `'contains'`、`region`: list[int] = `None`、`min_confidence`: float = `0.5` |
 | `android_ui_dump` | Dump the UI tree (one normalised model for both channels) with refs, bounds and visible text. | `package`: str = `None`、`save`: bool = `False` |
 | `android_find_nodes` | Find nodes by text/desc/id/class, optionally regex and clickable-only. | `text`: str = `None`、`desc`: str = `None`、`id`: str = `None`、`cls`: str = `None`、`regex`: bool = `False`、`exact`: bool = `False`、`clickable_only`: bool = `False`、`limit`: int = `20`、`package`: str = `None` |
 | `android_wait_for` | Poll until text appears (or disappears), a package changes, or the timeout expires. | `text`: str = `None`、`any_text`: list[str] = `None`、`desc`: str = `None`、`id`: str = `None`、`disappear`: bool = `False`、`timeout`: float = `10.0`、`interval`: float = `0.5`、`exact`: bool = `False`、`package`: str = `None` |
+| `android_wait_stable` | Wait until the screen stops changing: (package, node_count, visible text) unchanged for quiet_ms. Use this instead of a fixed sleep after a tap, launch or transition. | `package`: str = `None`、`quiet_ms`: int = `800`、`timeout_ms`: int = `10000`、`interval_ms`: int = `200` |
 | `android_screen_info` | Screen size, density, rotation, foreground package and channel availability. | （无） |
-| `android_tap` | Tap by coordinates or by node selector (ref/text/desc/id). Node taps re-dump first and reject a stale dump_id. | `x`: int = `None`、`y`: int = `None`、`ref`: str = `None`、`text`: str = `None`、`desc`: str = `None`、`node_id`: str = `None`、`dump_id`: str = `None`、`index`: int = `0`、`exact`: bool = `False`、`package`: str = `None` |
+| `android_tap` | Tap by coordinates or by node selector (ref/text/desc/id). Node taps re-dump first and reject a stale dump_id. | `x`: int = `None`、`y`: int = `None`、`ref`: str = `None`、`text`: str = `None`、`desc`: str = `None`、`node_id`: str = `None`、`dump_id`: str = `None`、`index`: int = `0`、`exact`: bool = `False`、`package`: str = `None`、`duration_ms`: int = `100` |
+| `android_node_action` | Perform a native accessibility action on a node (click/long_click/focus/set_text/scroll_*). No gesture injection, so it works where tap coordinates fail. Pass the dump_id and ref from ui_dump. For click/long_click the bridge walks up to the nearest clickable ancestor (Compose exposes labels as separate non-clickable nodes) and reports the hit node as used_ref with hop count in hops. A node without any clickable ancestor fails with node_not_actionable; use tap coordinates instead. Already-selected navigation items also fail this way — that is expected, not an error in the caller. | `ref`: str、`action`: str、`dump_id`: str = `''`、`text`: str = `None`、`package`: str = `None` |
+| `android_click_at` | Click at screenshot pixel coordinates, guarded by the screenshot_id that produced them. Rejects expired, cropped, size-changed or wrong-package screenshots instead of tapping blind. | `x`: int、`y`: int、`screenshot_id`: str、`package`: str = `None`、`max_age_s`: float = `30.0`、`duration_ms`: int = `100` |
 | `android_long_press` | Long-press by coordinates or node selector. | `x`: int = `None`、`y`: int = `None`、`ref`: str = `None`、`text`: str = `None`、`duration_ms`: int = `600`、`dump_id`: str = `None`、`exact`: bool = `False`、`package`: str = `None` |
 | `android_swipe` | Swipe between two points. | `x1`: int、`y1`: int、`x2`: int、`y2`: int、`duration_ms`: int = `300`、`package`: str = `None` |
 | `android_gesture` | Multi-stroke gesture: [{points: [[x,y],...], duration: ms}]. The accessibility channel dispatches it as written; the adb channel downgrades to linear swipes and says so. | `strokes`: list[dict[str, Any]]、`package`: str = `None` |
@@ -109,11 +117,41 @@ Mute or unmute the media stream on the phone (ringtone and alarms untouched). Br
 
 参数：`mute`: bool = `True`
 
+### `android_sms_list`
+
+Read the SMS inbox (read-only, never sends). Needs the bridge SMS switch on AND READ_SMS granted. Body text is returned to the caller but never written to the bridge log.
+
+参数：`since_id`: int = `0`、`limit`: int = `20`、`unread_only`: bool = `False`、`package`: str = `None`
+
 ### `android_screenshot`
 
 Capture a PNG. Returns the image plus an envelope with artifact path and secure/blank flag.
 
 参数：`package`: str = `None`、`region`: list[int] = `None`
+
+### `android_screenshot_crop`
+
+Crop a saved screenshot by [left, top, right, bottom] and return the crop artifact plus crop_id.
+
+参数：`screenshot_id`: str、`bbox`: list[int]、`padding`: int = `0`
+
+### `android_find_image`
+
+Find a template image inside a screenshot with OpenCV (multi-scale, NMS-deduped). Returns every match's bbox/center in original screenshot pixels, best first.
+
+参数：`screenshot_id`: str、`template_path`: str、`region`: list[int] = `None`、`threshold`: float = `0.85`、`scales`: list[float] = `None`
+
+### `android_ocr`
+
+OCR a screenshot (RapidOCR, bundled models) and return text lines with bbox/center/confidence. This is the fallback for WebView screens whose accessibility tree is empty.
+
+参数：`screenshot_id`: str、`region`: list[int] = `None`、`min_confidence`: float = `0.5`
+
+### `android_find_ocr_text`
+
+OCR a screenshot and keep only lines matching text (match_mode: contains|exact|regex).
+
+参数：`text`: str、`screenshot_id`: str、`match_mode`: str = `'contains'`、`region`: list[int] = `None`、`min_confidence`: float = `0.5`
 
 ### `android_ui_dump`
 
@@ -133,6 +171,12 @@ Poll until text appears (or disappears), a package changes, or the timeout expir
 
 参数：`text`: str = `None`、`any_text`: list[str] = `None`、`desc`: str = `None`、`id`: str = `None`、`disappear`: bool = `False`、`timeout`: float = `10.0`、`interval`: float = `0.5`、`exact`: bool = `False`、`package`: str = `None`
 
+### `android_wait_stable`
+
+Wait until the screen stops changing: (package, node_count, visible text) unchanged for quiet_ms. Use this instead of a fixed sleep after a tap, launch or transition.
+
+参数：`package`: str = `None`、`quiet_ms`: int = `800`、`timeout_ms`: int = `10000`、`interval_ms`: int = `200`
+
 ### `android_screen_info`
 
 Screen size, density, rotation, foreground package and channel availability.
@@ -143,7 +187,19 @@ Screen size, density, rotation, foreground package and channel availability.
 
 Tap by coordinates or by node selector (ref/text/desc/id). Node taps re-dump first and reject a stale dump_id.
 
-参数：`x`: int = `None`、`y`: int = `None`、`ref`: str = `None`、`text`: str = `None`、`desc`: str = `None`、`node_id`: str = `None`、`dump_id`: str = `None`、`index`: int = `0`、`exact`: bool = `False`、`package`: str = `None`
+参数：`x`: int = `None`、`y`: int = `None`、`ref`: str = `None`、`text`: str = `None`、`desc`: str = `None`、`node_id`: str = `None`、`dump_id`: str = `None`、`index`: int = `0`、`exact`: bool = `False`、`package`: str = `None`、`duration_ms`: int = `100`
+
+### `android_node_action`
+
+Perform a native accessibility action on a node (click/long_click/focus/set_text/scroll_*). No gesture injection, so it works where tap coordinates fail. Pass the dump_id and ref from ui_dump. For click/long_click the bridge walks up to the nearest clickable ancestor (Compose exposes labels as separate non-clickable nodes) and reports the hit node as used_ref with hop count in hops. A node without any clickable ancestor fails with node_not_actionable; use tap coordinates instead. Already-selected navigation items also fail this way — that is expected, not an error in the caller.
+
+参数：`ref`: str、`action`: str、`dump_id`: str = `''`、`text`: str = `None`、`package`: str = `None`
+
+### `android_click_at`
+
+Click at screenshot pixel coordinates, guarded by the screenshot_id that produced them. Rejects expired, cropped, size-changed or wrong-package screenshots instead of tapping blind.
+
+参数：`x`: int、`y`: int、`screenshot_id`: str、`package`: str = `None`、`max_age_s`: float = `30.0`、`duration_ms`: int = `100`
 
 ### `android_long_press`
 

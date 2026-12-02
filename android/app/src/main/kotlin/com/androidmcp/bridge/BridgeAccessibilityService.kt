@@ -45,6 +45,16 @@ class BridgeAccessibilityService : AccessibilityService() {
     @Volatile
     private var currentClass = ""
 
+    /** 最近一次 dump 的 id、ref→子索引路径与 ref→节点，供 /v1/node/action 直接取节点。 */
+    @Volatile
+    private var lastDumpId = ""
+
+    @Volatile
+    private var lastRefs: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var lastNodes: Map<String, AccessibilityNodeInfo> = emptyMap()
+
     private var screenOnView: View? = null
 
     /**
@@ -186,7 +196,33 @@ class BridgeAccessibilityService : AccessibilityService() {
         return bestApp ?: largest ?: rootInActiveWindow
     }
 
-    fun dump(): JSONObject {
+    /**
+     * 无障碍节点只能在主线程操作：读到的字段会跨线程失效，`performAction`
+     * 在 HTTP 工作线程直接调用会稳定返回 false。所有入口统一投到主线程。
+     */
+    private fun <T> onMain(block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        val latch = CountDownLatch(1)
+        val box = arrayOfNulls<Any?>(1)
+        val errors = arrayOfNulls<Throwable>(1)
+        main.post {
+            try {
+                box[0] = block()
+            } catch (error: Throwable) {
+                errors[0] = error
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(15, TimeUnit.SECONDS)) throw IllegalStateException("main thread did not answer in 15s")
+        errors[0]?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return box[0] as T
+    }
+
+    fun dump(): JSONObject = onMain { dumpInternal() }
+
+    private fun dumpInternal(): JSONObject {
         val root = activeRoot()
         val size = screenSize()
         var pkg = currentPackage
@@ -195,12 +231,59 @@ class BridgeAccessibilityService : AccessibilityService() {
             root.packageName?.let { pkg = it.toString() }
             if (cls.isEmpty()) root.className?.let { cls = it.toString() }
         }
-        val payload = UiTree.dump(root, size[0], size[1], pkg, cls)
+        val result = UiTree.dump(root, size[0], size[1], pkg, cls)
+        lastDumpId = result.dumpId
+        lastRefs = result.refs
+        lastNodes = result.nodes
+        val payload = result.json
         if (root == null) {
-            payload.put("nodeCount", 0)
             payload.put("error", "no active window is readable")
         }
         return payload
+    }
+
+    /**
+     * 原生节点动作：重新 dump 校验 dumpId，再按 ref 路径下钻执行 performAction。
+     * 失败不自动回退坐标——由调用方决定要不要换策略。
+     */
+    fun nodeAction(dumpId: String, ref: String, action: String, text: String?): JSONObject = onMain {
+        // 不重新 dump：ref 是上一次 /v1/ui 的编号，重新 dump 会重建节点表、把 ref
+        // 指向别的节点。用 lastDumpId 校验屏幕没变，节点实例失效时 performAction
+        // 返回 false，上层再重新 dump 即可。
+        val currentId = lastDumpId
+        if (dumpId.isNotEmpty() && dumpId != currentId) {
+            JSONObject()
+                .put("ok", false)
+                .put("code", "stale_dump")
+                .put("error", "screen changed ($dumpId -> $currentId)")
+                .put("dumpId", currentId)
+        } else {
+            val node = lastNodes[ref]
+            when {
+                node == null -> JSONObject().put("ok", false).put("code", "not_found")
+                    .put("error", "no node with ref $ref in dump $currentId")
+                else -> {
+                    // Compose 把文字标签暴露成独立节点，可点的是外层容器；按文字 ref
+                    // 直接点会 performAction=false。上溯到最近的可点祖先，最多 6 层。
+                    var target = node!!
+                    var hops = 0
+                    val clickLike = action.lowercase() == "click" || action.lowercase() == "long_click"
+                    if (clickLike && !target.isClickable) {
+                        while (!target.isClickable && hops < 6) {
+                            val parent = target.parent ?: break
+                            target = parent
+                            hops++
+                        }
+                    }
+                    val result = UiTree.performAction(target, action, text)
+                    if (result.optBoolean("ok")) {
+                        val usedRef = lastNodes.entries.firstOrNull { it.value === target }?.key ?: ref
+                        result.put("hops", hops).put("usedRef", usedRef)
+                    }
+                    result.put("dumpId", currentId).put("ref", ref)
+                }
+            }
+        }
     }
 
     fun tap(x: Int, y: Int, durationMs: Long): Boolean {

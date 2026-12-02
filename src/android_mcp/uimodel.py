@@ -82,15 +82,20 @@ def _from_json_node(payload: dict[str, Any]) -> UiNode:
         values = list(bounds) + [0, 0, 0, 0]
         box = Bounds(x1=int(values[0]), y1=int(values[1]), x2=int(values[2]), y2=int(values[3]))
     return UiNode(
+        ref=str(payload.get("ref") or ""),
         text=str(payload.get("text") or ""),
         desc=str(payload.get("desc") or ""),
         id=str(payload.get("id") or ""),
         cls=str(payload.get("cls") or ""),
         bounds=box,
         clickable=bool(payload.get("clickable")),
+        long_clickable=bool(payload.get("longClickable")),
         enabled=bool(payload.get("enabled", True)),
         checked=bool(payload.get("checked")),
         editable=bool(payload.get("editable")),
+        input_type=int(payload.get("inputType") or 0),
+        actions=[str(item) for item in payload.get("actions") or []],
+        action_ids=[int(item) for item in payload.get("actionIds") or [] if isinstance(item, (int, float, str)) and str(item).isdigit()],
         scrollable=bool(payload.get("scrollable")),
         visible=bool(payload.get("visible", True)),
         children=[_from_json_node(child) for child in payload.get("children") or []],
@@ -112,6 +117,9 @@ def parse_bridge_json(payload: dict[str, Any]) -> UiNode:
 
 
 def _assign_refs(root: UiNode) -> None:
+    # 桥已经把 ref 全量给好（并保证与它自己的路径映射一致）；只有 ADB 的 XML 树需要这里补。
+    if root.ref:
+        return
     counter = 0
     stack = [root]
     while stack:

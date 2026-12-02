@@ -13,6 +13,7 @@ object Prefs {
     private const val KEY_ALIAS = "alias"
     private const val KEY_PORT = "port"
     private const val KEY_KEEP_AWAKE = "keepAwake"
+    private const val KEY_SMS = "smsEnabled"
 
     private fun sp(context: Context): SharedPreferences =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -53,6 +54,16 @@ object Prefs {
 
     fun setKeepAwake(context: Context, enabled: Boolean) {
         sp(context).edit().putBoolean(KEY_KEEP_AWAKE, enabled).apply()
+    }
+
+    /**
+     * 短信读取默认关：能力存在，但要用户在设置页显式打开。
+     * 读到的正文不写日志、不落 artifacts。
+     */
+    fun smsEnabled(context: Context): Boolean = sp(context).getBoolean(KEY_SMS, false)
+
+    fun setSmsEnabled(context: Context, enabled: Boolean) {
+        sp(context).edit().putBoolean(KEY_SMS, enabled).apply()
     }
 
     /** 小整数槽位，例如静音前的音量，用于恢复。 */

@@ -117,6 +117,22 @@ def android_audio(mute: bool = True) -> Any:
     return _call("audio", mute=mute)
 
 
+@server.tool(
+    description=(
+        "Read the SMS inbox (read-only, never sends). Needs the bridge SMS switch on AND READ_SMS granted. "
+        "Body text is returned to the caller but never written to the bridge log."
+    ),
+    structured_output=False,
+)
+def android_sms_list(
+    since_id: int = 0,
+    limit: int = 20,
+    unread_only: bool = False,
+    package: str | None = None,
+) -> Any:
+    return _call("sms_list", since_id=since_id, limit=limit, unread_only=unread_only, package=package)
+
+
 # ------------------------------------------------------------------ vision
 @server.tool(
     description="Capture a PNG. Returns the image plus an envelope with artifact path and secure/blank flag.",
@@ -130,6 +146,78 @@ def android_screenshot(package: str | None = None, region: list[int] | None = No
     if path and Path(path).exists():
         return [Image(data=Path(path).read_bytes(), format="png"), json.dumps(result, ensure_ascii=False, indent=2)]
     return result
+
+
+@server.tool(
+    description="Crop a saved screenshot by [left, top, right, bottom] and return the crop artifact plus crop_id.",
+    structured_output=False,
+)
+def android_screenshot_crop(
+    screenshot_id: str,
+    bbox: list[int],
+    padding: int = 0,
+) -> Any:
+    return _call("screenshot_crop", screenshot_id=screenshot_id, bbox=bbox, padding=padding)
+
+
+@server.tool(
+    description=(
+        "Find a template image inside a screenshot with OpenCV (multi-scale, NMS-deduped). "
+        "Returns every match's bbox/center in original screenshot pixels, best first."
+    ),
+    structured_output=False,
+)
+def android_find_image(
+    screenshot_id: str,
+    template_path: str,
+    region: list[int] | None = None,
+    threshold: float = 0.85,
+    scales: list[float] | None = None,
+) -> Any:
+    return _call(
+        "find_image",
+        screenshot_id=screenshot_id,
+        template_path=template_path,
+        region=region,
+        threshold=threshold,
+        scales=scales,
+    )
+
+
+@server.tool(
+    description=(
+        "OCR a screenshot (RapidOCR, bundled models) and return text lines with bbox/center/confidence. "
+        "This is the fallback for WebView screens whose accessibility tree is empty."
+    ),
+    structured_output=False,
+)
+def android_ocr(
+    screenshot_id: str,
+    region: list[int] | None = None,
+    min_confidence: float = 0.5,
+) -> Any:
+    return _call("ocr", screenshot_id=screenshot_id, region=region, min_confidence=min_confidence)
+
+
+@server.tool(
+    description="OCR a screenshot and keep only lines matching text (match_mode: contains|exact|regex).",
+    structured_output=False,
+)
+def android_find_ocr_text(
+    text: str,
+    screenshot_id: str,
+    match_mode: str = "contains",
+    region: list[int] | None = None,
+    min_confidence: float = 0.5,
+) -> Any:
+    return _call(
+        "find_ocr_text",
+        text=text,
+        screenshot_id=screenshot_id,
+        match_mode=match_mode,
+        region=region,
+        min_confidence=min_confidence,
+    )
 
 
 @server.tool(
@@ -195,6 +283,28 @@ def android_wait_for(
     )
 
 
+@server.tool(
+    description=(
+        "Wait until the screen stops changing: (package, node_count, visible text) unchanged for quiet_ms. "
+        "Use this instead of a fixed sleep after a tap, launch or transition."
+    ),
+    structured_output=False,
+)
+def android_wait_stable(
+    package: str | None = None,
+    quiet_ms: int = 800,
+    timeout_ms: int = 10000,
+    interval_ms: int = 200,
+) -> Any:
+    return _call(
+        "wait_stable",
+        package=package,
+        quiet_ms=quiet_ms,
+        timeout_ms=timeout_ms,
+        interval_ms=interval_ms,
+    )
+
+
 @server.tool(description="Screen size, density, rotation, foreground package and channel availability.", structured_output=False)
 def android_screen_info() -> Any:
     return _call("screen_info")
@@ -218,6 +328,7 @@ def android_tap(
     index: int = 0,
     exact: bool = False,
     package: str | None = None,
+    duration_ms: int = 100,
 ) -> Any:
     return _call(
         "tap",
@@ -231,6 +342,54 @@ def android_tap(
         index=index,
         exact=exact,
         package=package,
+        duration_ms=duration_ms,
+    )
+
+
+@server.tool(
+    description=(
+        "Perform a native accessibility action on a node (click/long_click/focus/set_text/scroll_*). "
+        "No gesture injection, so it works where tap coordinates fail. Pass the dump_id and ref from ui_dump. "
+        "For click/long_click the bridge walks up to the nearest clickable ancestor (Compose exposes "
+        "labels as separate non-clickable nodes) and reports the hit node as used_ref with hop count in hops. "
+        "A node without any clickable ancestor fails with node_not_actionable; use tap coordinates instead. "
+        "Already-selected navigation items also fail this way — that is expected, not an error in the caller."
+    ),
+    structured_output=False,
+)
+def android_node_action(
+    ref: str,
+    action: str,
+    dump_id: str = "",
+    text: str | None = None,
+    package: str | None = None,
+) -> Any:
+    return _call("node_action", ref=ref, action=action, dump_id=dump_id, text=text, package=package)
+
+
+@server.tool(
+    description=(
+        "Click at screenshot pixel coordinates, guarded by the screenshot_id that produced them. "
+        "Rejects expired, cropped, size-changed or wrong-package screenshots instead of tapping blind."
+    ),
+    structured_output=False,
+)
+def android_click_at(
+    x: int,
+    y: int,
+    screenshot_id: str,
+    package: str | None = None,
+    max_age_s: float = 30.0,
+    duration_ms: int = 100,
+) -> Any:
+    return _call(
+        "click_at",
+        x=x,
+        y=y,
+        screenshot_id=screenshot_id,
+        package=package,
+        max_age_s=max_age_s,
+        duration_ms=duration_ms,
     )
 
 

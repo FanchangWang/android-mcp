@@ -212,6 +212,10 @@ POST /v1/permission/status {"request_id":"pr-…"}
 
 Lynx / Canvas / 部分自绘页（如汽水音乐 `com.luna.music`）在无障碍树里**没有任何 text 节点**：`android_ui_dump` 能返回结构但 `text`/`desc` 全空，`android_find_nodes(text=…)`、`android_wait_for` 这类文本步骤会空跑。这类应用照样能走 `channel=a11y` 点击，但定位只能靠截图 + 坐标，脚本里不要写文本断言。
 
+现在这条路径有两条兜底：`android_ocr(screenshot_id)` 把截图里的文字连同 bbox 一起吐出来（RapidOCR，模型随包安装、离线可用），`android_find_image(screenshot_id, template_path)` 用 OpenCV 在截图里找模板图并返回匹配框与中心点。两者都只读本地图片，拿到坐标后统一交给 `android_click_at(x, y, screenshot_id)` ——它校验 `sha256` 对应的那张图是否过期、是否被裁剪、屏幕尺寸/包名是否变过、坐标是否越界，任何一条不满足就报 `stale_observation` 而不是盲点。
+
+`android_ui_dump` 现在会明确告知树可不可信：`empty_tree=true`（`nodeCount` 很小、根 bounds 全零）说明这页 dump 出来是空壳（微信前台常见 1 个节点），`truncated=true` 说明树被截断，`tree_ok=false` 时别再用文字找节点。等页面用 `android_wait_stable`（连续 `quiet_ms` 内包名、节点数、可见文本不变）而不是固定 sleep；连续两次 dump 都失败时它会返回 `dump_failed`，而不是空转到超时。
+
 长流程里用 `android_audio {"mute": true}` 静音时注意：返回的 `restore` 表示静音会在几分钟后**自动解除**（保护性恢复音量），所以每段操作前要补发一次静音，而不是只在开头按一次。
 
 ## 工具
@@ -219,9 +223,9 @@ Lynx / Canvas / 部分自绘页（如汽水音乐 `com.luna.music`）在无障�
 | 分组 | 工具 |
 |---|---|
 | 设备 | `android_device_list`、`android_device_use`、`android_bridge_discover`、`android_bridge_pair`、`android_channel_state`、`android_set_adb_enabled` |
-| 权限 | `android_permissions`、`android_permission_request`、`android_permission_status`、`android_audio` |
-| 视觉 | `android_screenshot`、`android_ui_dump`、`android_find_nodes`、`android_wait_for`、`android_screen_info` |
-| 输入 | `android_tap`、`android_long_press`、`android_swipe`、`android_gesture`、`android_input_text`、`android_key` |
+| 权限 | `android_permissions`、`android_permission_request`、`android_permission_status`、`android_audio`、`android_sms_list` |
+| 视觉 | `android_screenshot`、`android_screenshot_crop`、`android_ui_dump`、`android_find_nodes`、`android_wait_for`、`android_wait_stable`、`android_find_image`、`android_ocr`、`android_find_ocr_text`、`android_screen_info` |
+| 输入 | `android_tap`、`android_click_at`、`android_node_action`、`android_long_press`、`android_swipe`、`android_gesture`、`android_input_text`、`android_key` |
 | 应用 | `android_app_list`、`android_app_info`、`android_app_launch`、`android_app_stop`、`android_app_install`、`android_app_uninstall`、`android_permission_grant` |
 | 系统 | `android_wake`、`android_keep_awake`、`android_unlock`、`android_notifications`、`android_logcat`、`android_shell` |
 | 批量 / 策略 | `android_batch`、`android_profile_get`、`android_profile_set`、`android_profile_probe`、`android_preflight` |

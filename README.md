@@ -38,8 +38,7 @@ pwsh scripts/install_bridge.ps1 -Serial <serial>      # 装包 + 授权 + 重设
 | [`docs/architecture.md`](docs/architecture.md) | 为什么双通道、能力矩阵、选路与 profile、节点模型、安全边界、限制 |
 | [`docs/bridge.md`](docs/bridge.md) | 手机端 APK：权限门、四页界面、审批流程与状态值、亮屏机制、重装后果 |
 | [`docs/permissions.md`](docs/permissions.md) | 16 项权限的唯一权威表：谁授、怎么获得、能做什么、验证状态 |
-| [`docs/operations.md`](docs/operations.md) | 安装、配置、装桥、发布签名、故障处置 |
-| [`docs/audit/`](docs/audit/README.md) | 改版审计存档与修复台账（F-01 ~ F-35） |
+| [`docs/operations.md`](docs/operations.md) | 安装、配置、装桥、发布签名、版本口径、故障处置 |
 | [`skills/android-mcp/`](skills/android-mcp/SKILL.md) | 给其它 AI Agent 的操作手册（随仓库分发） |
 
 ## 配套 Skill

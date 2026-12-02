@@ -151,11 +151,13 @@ class AdbChannel:
         return self._serial
 
     def state(self) -> dict[str, Any]:
+        # 每条命令都打上自己的前缀：settings get 在部分 ROM 上返回 "null"，
+        # 原来靠「第几个 0/1」判断会把 development_settings_enabled 当成 adb_enabled。
         raw = self.shell_line(
-            "settings get global adb_enabled; "
-            "settings get global development_settings_enabled; "
-            "dumpsys power | grep -m1 mWakefulness=; "
-            "dumpsys window | grep -m1 -E 'mDreamingLockscreen|mKeyguardShowing|mShowingLockscreen'; "
+            'echo "ADB=$(settings get global adb_enabled)"; '
+            'echo "DEV=$(settings get global development_settings_enabled)"; '
+            'echo "WAKE=$(dumpsys power | grep -m1 mWakefulness=)"; '
+            'echo "LOCK=$(dumpsys window | grep -m1 -E "mDreamingLockscreen|mKeyguardShowing|mShowingLockscreen")"; '
             "true"
         )
         adb_enabled = None
@@ -164,17 +166,20 @@ class AdbChannel:
         locked = None
         for line in raw.splitlines():
             line = line.strip()
-            if line in {"0", "1"} and adb_enabled is None:
-                adb_enabled = line == "1"
-            elif line in {"0", "1"} and dev_options is None:
-                dev_options = line == "1"
-            elif "mWakefulness=" in line:
-                screen_on = not line.endswith("Asleep")
-            elif "mDreamingLockscreen=" in line:
-                locked = line.endswith("true")
-            elif "mKeyguardShowing=" in line or "mShowingLockscreen=" in line:
-                if line.endswith("true"):
-                    locked = True
+            if line.startswith("ADB="):
+                value = line[len("ADB=") :].strip()
+                adb_enabled = value == "1" if value in {"0", "1"} else None
+            elif line.startswith("DEV="):
+                value = line[len("DEV=") :].strip()
+                dev_options = value == "1" if value in {"0", "1"} else None
+            elif line.startswith("WAKE="):
+                value = line[len("WAKE=") :].strip()
+                if "mWakefulness=" in value:
+                    screen_on = not value.endswith("Asleep")
+            elif line.startswith("LOCK="):
+                value = line[len("LOCK=") :].strip()
+                if any(marker in value for marker in ("mDreamingLockscreen=", "mKeyguardShowing=", "mShowingLockscreen=")):
+                    locked = value.endswith("true")
         package, activity = self.foreground()
         return {
             "serial": self.serial,
@@ -380,15 +385,21 @@ class AdbChannel:
             except McpError:
                 component = ""
         if action or data:
+            if not component:
+                # `am start -a X <package>` 会把包名当 Intent URI，几乎必然报错或
+                # 起错应用；没有显式组件时只能由调用方补 activity。
+                raise McpError(
+                    Reason.NOT_FOUND,
+                    "am start needs an explicit component when action/data are set",
+                    next_action="pass activity=<Activity>, or drop action/data and launch by package",
+                    channel="adb",
+                )
             parts = ["am", "start", "-W"]
             if action:
                 parts += ["-a", shlex.quote(action)]
             if data:
                 parts += ["-d", shlex.quote(data)]
-            if component:
-                parts += ["-n", shlex.quote(component)]
-            else:
-                parts += [shlex.quote(package)]
+            parts += ["-n", shlex.quote(component)]
             output = self.shell_line(" ".join(parts))
         elif component:
             output = self.shell_line(f"am start -W -n {shlex.quote(component)}")

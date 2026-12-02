@@ -130,11 +130,15 @@ for _ in range(5):
 
 ```
 android_batch(steps=[
-  {"tool": "android_tap", "args": {"text": "搜索"}},
-  {"tool": "android_input_text", "args": {"text": "咖啡"}},
-  {"tool": "android_key", "args": {"key": "enter"}},
+  {"tool": "tap", "args": {"text": "搜索"}},
+  {"tool": "input_text", "args": {"text": "咖啡", "clear": true}},
+  {"tool": "key", "args": {"key": "enter"}},
 ])
 ```
+
+`tool` 写工具名（`android_tap`）或方法名（`tap`）都收，但只接受面向工具的方法：`device_use`、`bridge_pair` 这类会改全局通道的不进批次，私有方法一律 `unsupported`。
+
+`android_input_text(clear=true)` 的语义分通道：a11y 的 `setText` 是整体替换，天然清空；adb 的 `input text` 是追加，会先按焦点输入框的长度退格，长度读不到时退固定 32 次并在 `warnings` 里说明——不要假设一定清干净了。
 
 **截图**
 

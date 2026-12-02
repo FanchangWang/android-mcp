@@ -33,6 +33,20 @@ from .uimodel import (
 from .vision import match_template
 
 
+# android_batch 只允许串这些经过设计的方法：私有辅助方法、状态自省与 batch 自身
+# 一律不在白名单里，避免一次调用把内部实现或无限递归暴露成工具。
+BATCH_TOOLS = {
+    "ui_dump", "screenshot", "find_nodes", "wait_for", "wait_stable", "screenshot_crop",
+    "find_image", "ocr", "find_ocr_text", "sms_list", "screen_info", "channel_state",
+    "tap", "node_action", "click_at", "long_press", "swipe", "gesture",
+    "input_text", "key", "scroll",
+    "app_list", "app_info", "app_launch", "app_stop", "app_install", "app_uninstall",
+    "permission_grant", "wake", "keep_awake", "unlock", "notifications", "logcat", "shell",
+    "set_adb_enabled", "permissions", "permission_request", "permission_status", "audio",
+    "profile_get", "profile_set", "preflight", "probe", "device_list", "bridge_discover",
+}
+
+
 class Router:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -453,7 +467,6 @@ class Router:
 
     def ui_dump(self, package: str | None = None, save: bool = False) -> dict[str, Any]:
         self._ensure_awake()
-        profile = self._guard(package)
         chosen, profile = self._select(package)
         warnings: list[str] = []
         try:
@@ -494,7 +507,6 @@ class Router:
         save: bool = True,
     ) -> dict[str, Any]:
         self._ensure_awake()
-        profile = self._guard(package)
         chosen, profile = self._select(package)
         warnings: list[str] = []
         meta: dict[str, Any] = {}
@@ -528,11 +540,20 @@ class Router:
                 warnings.append(f"region crop failed: {exc}")
 
         description = describe_png(data)
-        meta.update({key: value for key, value in description.items() if key not in meta})
-        secure = bool(meta.get("secure")) or bool(description.get("blank"))
+        # 桥给的 X-Width/X-Height 可能是 0（老版本或异常响应），PNG 自己解析出来的
+        # 尺寸更可信：只在已有值缺失时才让描述覆盖，反过来会留下 0 宽 0 高的快照。
+        for key, value in description.items():
+            if key == "secure":
+                meta[key] = bool(meta.get(key)) or bool(value)
+            elif meta.get(key) in (None, ""):
+                meta[key] = value
+            elif key in {"width", "height", "bytes"} and int(meta.get(key) or 0) <= 0:
+                meta[key] = value
+        blank = bool(description.get("blank"))
+        secure = bool(meta.get("secure")) or blank
         if profile.secure_window or secure:
             warnings.append(
-                "secure_window: screenshot is blank, judge state from android_ui_dump instead"
+                "secure_window: screenshot is blank or flagged secure; judge state from android_ui_dump instead"
             )
         path = self.artifacts.save_bytes(data, "shot") if save else None
 
@@ -961,7 +982,15 @@ class Router:
                     channel=chosen,
                     data={"candidates": [node.compact() for node in matches[:10]], "dump_id": dump.dump_id},
                 )
-            target = matches[min(index, len(matches) - 1)]
+            if index < 0 or index >= len(matches):
+                raise McpError(
+                    Reason.NOT_FOUND,
+                    f"index {index} is out of range ({len(matches)} matches)",
+                    next_action="re-run android_ui_dump and pass an index below the candidate count",
+                    channel=chosen,
+                    data={"candidates": [node.compact() for node in matches[:10]], "dump_id": dump.dump_id},
+                )
+            target = matches[index]
 
         bounds = find_clickable_container(dump.nodes[0], target)
         if bounds is None:
@@ -1238,7 +1267,6 @@ class Router:
         package: str | None = None,
     ) -> dict[str, Any]:
         self._ensure_awake()
-        profile = self._guard(package)
         chosen, profile = self._select(package)
         wants_a11y = (not text.isascii()) or profile.input == "a11y_settext"
         if wants_a11y and chosen != "a11y":
@@ -1257,10 +1285,36 @@ class Router:
             warnings = []
         if chosen == "a11y":
             assert self.bridge is not None
+            # ACTION_SET_TEXT 整体替换字段，所以 a11y 通道天然满足 clear。
             self.bridge.text(text)
         else:
+            if clear:
+                warnings.extend(self._clear_adb_field(chosen))
             self.adb_channel().text(text)
         return ok(channel=chosen, length=len(text), clear=clear, warnings=warnings)
+
+    def _clear_adb_field(self, chosen: str) -> list[str]:
+        """adb 的 input text 是追加，clear 必须先退格删掉已有内容。
+
+        长度从当前焦点输入框读；读不到就用固定上限并在 warnings 里说清楚，
+        避免「调用方以为清空了、实际只删了一半」。
+        """
+        length = 0
+        try:
+            dump = self._dump_via(chosen)
+            for node in iter_nodes(dump.nodes[0]):
+                if node.editable and node.text:
+                    length = max(length, len(node.text))
+        except McpError:
+            length = 0
+        steps = min(max(length, 32), 128)
+        script = "input keyevent 123 " + " ".join(["67"] * steps)
+        self.adb_channel().shell_line(script)
+        if length == 0:
+            return [f"adb clear could not read the field length; sent {steps} backspaces"]
+        if length > 128:
+            return [f"adb clear only removed 128 of {length} characters; use the bridge for long fields"]
+        return []
 
     def key(self, key: str, package: str | None = None) -> dict[str, Any]:
         self._ensure_awake()
@@ -1337,7 +1391,6 @@ class Router:
         action: str | None = None,
         data: str | None = None,
     ) -> dict[str, Any]:
-        profile = self._guard(package)
         chosen, _profile = self._select(package)
         if chosen == "a11y":
             assert self.bridge is not None
@@ -1685,19 +1738,29 @@ class Router:
     def batch(self, steps: list[dict[str, Any]], stop_on_error: bool = True) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
         for index, step in enumerate(steps):
-            name = step.get("tool") or step.get("do") or ""
+            raw_name = str(step.get("tool") or step.get("do") or "").strip()
+            # 配方里习惯写工具名（android_tap），路由层方法名不含前缀：两种都收。
+            name = raw_name[len("android_") :] if raw_name.startswith("android_") else raw_name
             args = step.get("args") or {k: v for k, v in step.items() if k not in {"tool", "do"}}
-            method = getattr(self, name, None)
-            if method is None or not callable(method):
-                results.append({"index": index, "tool": name, "ok": False, "reason": "unsupported", "detail": "unknown tool"})
+            if name not in BATCH_TOOLS:
+                results.append(
+                    {
+                        "index": index,
+                        "tool": raw_name,
+                        "ok": False,
+                        "reason": "unsupported",
+                        "detail": "not a chainable tool",
+                    }
+                )
                 if stop_on_error:
                     break
                 continue
+            method = getattr(self, name)
             try:
                 outcome = method(**args)
-                results.append({"index": index, "tool": name, "result": outcome})
+                results.append({"index": index, "tool": raw_name, "result": outcome})
             except McpError as exc:
-                results.append({"index": index, "tool": name, "result": exc.envelope()})
+                results.append({"index": index, "tool": raw_name, "result": exc.envelope()})
                 if stop_on_error:
                     break
         failed = any(not entry.get("result", {}).get("ok") for entry in results)

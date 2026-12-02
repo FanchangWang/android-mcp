@@ -133,7 +133,10 @@ class BridgeChannel:
         # 不走 _json：sms_disabled / permission_required 是能力状态，不是传输错误，
         # 交给上层映射成可判断的 reason。
         response = self._request("GET", f"/v1/sms?{urlencode(params)}")
-        data = response.json()
+        try:
+            data = response.json()
+        except Exception:
+            raise McpError(Reason.INTERNAL, "bridge returned non-JSON for /v1/sms", channel="a11y")
         if not isinstance(data, dict):
             raise McpError(Reason.INTERNAL, "bridge returned non-JSON", channel="a11y")
         return data
@@ -223,7 +226,10 @@ class BridgeChannel:
 
     def permission_status(self, request_id: str) -> dict[str, Any]:
         response = self._request("POST", "/v1/permission/status", json={"request_id": request_id})
-        data = response.json()
+        try:
+            data = response.json()
+        except Exception:
+            raise McpError(Reason.INTERNAL, "bridge returned non-JSON for /v1/permission/status", channel="a11y")
         if not isinstance(data, dict):
             raise McpError(Reason.INTERNAL, "bridge returned non-JSON", channel="a11y")
         # A pending or rejected request reports ok=false with a code; that is an

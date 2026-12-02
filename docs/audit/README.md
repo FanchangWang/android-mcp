@@ -4,6 +4,7 @@
 
 | 文件 | 范围 | 状态 |
 |---|---|---|
+| [`2026-12-03/CODE_AUDIT_ROUTER.md`](2026-12-03/CODE_AUDIT_ROUTER.md) | 1.4 收尾的通道与路由代码审计（F-36 ~ F-43） | **现行**：当前 Python 侧的审计结论 |
 | [`2026-12-03/UI_1.4_STRUCTURE_REWRITE.md`](2026-12-03/UI_1.4_STRUCTURE_REWRITE.md) | 手机界面按职责重排为四页 + 行尾控件统一 | **现行**：当前界面结构的依据与实测 |
 | [`2026-12-03/UI_1.3_ACCEPTANCE.md`](2026-12-03/UI_1.3_ACCEPTANCE.md) | 1.3 三页结构与权限双分类的验收 | 历史：界面已被 1.4 取代，仅作演进依据 |
 | [`2026-12-03/REGRESSION_TEST_REPORT.md`](2026-12-03/REGRESSION_TEST_REPORT.md) | 1.2 改造的回归测试 | 历史 |

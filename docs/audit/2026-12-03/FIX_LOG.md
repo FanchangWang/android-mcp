@@ -41,3 +41,5 @@
 | F-33 | 高 | ✅ 已修 | debug 与 release 用不同密钥，`install -r` 互相覆盖失败，联调要卸载重装、丢全部状态 | debug 复用 `signingConfigs.release`，两包指纹一致；实测双向覆盖成功且数据保留，仅历史 debug 旧包需最后一次卸载 |
 | F-34 | 中 | ✅ 已测 | `/v1/audio` 返回 `restore:3` 表示静音几分钟后自动解除，长流程中途会重新出声 | 不改行为（自动恢复是保护）；文档与 skill 写明「长流程每段操作前补发一次 `mute`」 |
 | F-35 | 低 | ✅ 已测 | Lynx/Canvas 类 App 节点树 text 全空，文本查找与断言全部空跑 | 不改代码（宿主无文本节点）；口径写入架构篇：这类应用仍可 `channel=a11y` 点击，但定位必须截图 + 坐标 |
+
+F-36 ~ F-43 是 1.4 收尾的通道与路由代码审计条目，含现象、原因与修复说明，见 [`CODE_AUDIT_ROUTER.md`](CODE_AUDIT_ROUTER.md#修复反馈区)。

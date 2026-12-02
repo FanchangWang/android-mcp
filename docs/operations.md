@@ -88,14 +88,22 @@ adb shell settings put secure enabled_accessibility_services com.androidmcp.brid
 
 ### 版本口径
 
-tag 与 Android 版本同名同格式（`X.Y.Z`，tag 带 `v` 前缀），**Android 版本只会等于或小于 tag**：
+tag 与 Android 版本同名同格式（`X.Y.Z`，tag 带 `v` 前缀），**Android 版本只会等于或小于 tag**。
 
-| 本次改了什么 | tag | Android 版本 |
+版本怎么涨（tag）：
+
+| 变更性质 | 怎么涨 | 例子 |
 |---|---|---|
-| 只改 Python / 文档 / skill | 递增，如 `v1.0.4` | 不动，仍是 `1.0.3`，APK 复用上一版 |
-| 改了 `android/` 代码 | 与 Android 版本一致，如 `v1.1.0` | `1.1.0`，必须与 tag 相同 |
+| 修 bug | Z +1 | `1.1.0` → `1.1.1` |
+| 功能变更 | Y +1，Z 归 0 | `1.1.0` → `1.2.0` |
+| 大功能升级 | X +1，Y、Z 归 0 | `1.1.0` → `2.0.0` |
 
-Android 版本不按「改一次涨一点」递增，而是在发布时一次性同步到项目整体 tag。记录位置是仓库根的 `android-version.properties`（`versionName=1.0.3`）——它在 `android/` 之外，所以只改 Python 或文档不会碰它，也不会触发 APK 重编译。
+Android 版本只有两种情况：
+
+- 本次**没动** `android/` → 保持原值，APK 复用上一版，只是 tag 前进；
+- 本次**动了** `android/` → 一次性改成该 tag 的值（不改 Android 时它不动，所以不会出现「Android 涨了但 tag 没涨」）。
+
+Android 版本的记录位置是仓库根的 `android-version.properties`（当前 `versionName=1.1.0`）。它在 `android/` 之外，所以只改 Python 或文档不会碰它，也不会触发 APK 重编译。
 
 改 Android 代码的发布：
 

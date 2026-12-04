@@ -47,7 +47,7 @@
 | `android_app_uninstall` | Uninstall a package (ADB only). | `package`: str |
 | `android_permission_grant` | Grant a runtime permission such as android.permission.WRITE_SECURE_SETTINGS (ADB only). | `package`: str、`permission`: str |
 | `android_wake` | Wake the screen. | （无） |
-| `android_keep_awake` | Keep the screen on: wake lock in the bridge APK (ADB off) or svc power stayon (ADB). | `enabled`: bool = `True` |
+| `android_keep_awake` | Keep the screen on via the bridge's accessibility overlay (accessibility channel only; ends when the bridge process ends). | `enabled`: bool = `True` |
 | `android_unlock` | Dismiss the keyguard (ADB only; a PIN still needs a human). | （无） |
 | `android_notifications` | Recent notifications, structured on the accessibility channel, text on adb. | `limit`: int = `20` |
 | `android_logcat` | Fetch recent logcat lines, optionally filtered by substring (ADB only). | `lines`: int = `200`、`contains`: str = `None` |
@@ -308,7 +308,7 @@ Wake the screen.
 
 ### `android_keep_awake`
 
-Keep the screen on: wake lock in the bridge APK (ADB off) or svc power stayon (ADB).
+Keep the screen on via the bridge's accessibility overlay (accessibility channel only; ends when the bridge process ends).
 
 参数：`enabled`: bool = `True`
 

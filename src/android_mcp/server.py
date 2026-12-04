@@ -545,7 +545,7 @@ def android_wake() -> Any:
     return _call("wake")
 
 
-@server.tool(description="Keep the screen on: wake lock in the bridge APK (ADB off) or svc power stayon (ADB).", structured_output=False)
+@server.tool(description="Keep the screen on via the bridge's accessibility overlay (accessibility channel only; ends when the bridge process ends).", structured_output=False)
 def android_keep_awake(enabled: bool = True) -> Any:
     return _call("keep_awake", enabled=enabled)
 

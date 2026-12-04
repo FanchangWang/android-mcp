@@ -106,11 +106,12 @@ Reinstall 之后 `enabled_accessibility_services` 会被清空，HTTP 服务也�
 
 睡着的手机表面接受点击、实际全吞掉；HyperOS/MIUI 还会在息屏后几十秒内断掉无线调试。所以「先常亮，再开跑」是硬顺序。
 
-桥侧三层叠加（不涉及 ADB）：
+桥侧两层，都不写系统设置（不涉及 ADB）：
 
 1. 短时 `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` 点亮屏幕（厂商会释放长持锁，不能指望它守屏）；
-2. 1×1 不可触摸的 `TYPE_ACCESSIBILITY_OVERLAY` 窗口带 `FLAG_KEEP_SCREEN_ON`（厂商省电策略认这个）；
-3. 有 `WRITE_SECURE_SETTINGS` 时把 `screen_off_timeout` 提到 30 分钟、`stay_on_while_plugged_in` 设为 AC/USB/无线，关闭时还原原值。
+2. 1×1 不可触摸的 `TYPE_ACCESSIBILITY_OVERLAY` 窗口带 `FLAG_KEEP_SCREEN_ON`（厂商省电策略认这个）。
+
+常亮的生命周期 = 桥进程的生命周期：手动杀掉 App / 系统回收进程，悬浮窗随之消失，屏幕立刻回到系统的「息屏时间」自动锁屏。**不要**改 `screen_off_timeout` 或 `stay_on_while_plugged_in`——那是替用户改全局设置，现在已经去掉，旧版本写过的那两项会在启动时还原一次。
 
 MCP 侧在触屏类工具前也会先查屏幕状态并唤醒（`ANDROID_AUTO_WAKE=0` 可关）。安全锁屏不去猜，直接返回 `locked` + `next_action`。
 

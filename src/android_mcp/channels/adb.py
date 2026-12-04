@@ -444,7 +444,11 @@ class AdbChannel:
         return self.shell("wm", "dismiss-keyguard").strip()
 
     def keep_awake(self, enabled: bool = True) -> str:
-        return self.shell_line(f"svc power stayon {'true' if enabled else 'false'}").strip()
+        """已停用：`svc power stayon` 会改系统「充电时不锁屏」，不属于 MCP 该动的设置。
+
+        常亮改由无障碍悬浮窗负责，见 channels/a11y.py 的 keep_awake。
+        """
+        raise NotImplementedError("keep-awake over adb was removed; use the accessibility channel")
 
     def notifications(self, limit: int = 20) -> list[dict[str, str]]:
         raw = self.shell_line("dumpsys notification --noredact")

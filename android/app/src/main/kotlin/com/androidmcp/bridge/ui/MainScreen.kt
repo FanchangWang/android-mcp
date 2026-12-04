@@ -489,7 +489,7 @@ private fun DeviceTab(ui: MainUi, actions: MainActions) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SwitchRow(
             title = "屏幕常亮",
-            description = "跑任务时不让屏幕熄灭，耗电会增加。",
+            description = "桥运行期间保持亮屏；结束进程后按系统息屏时间自动锁屏。",
             checked = ui.keepAwake,
             onCheckedChange = { actions.toggleKeepAwake() },
         )

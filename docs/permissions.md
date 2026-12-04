@@ -59,7 +59,7 @@ MCP 侧封装为 `android_permission_request(permissions=[…], reason=…)` 与
 | 权限 | 为什么不加 |
 |---|---|
 | `READ_LOGS` | 签名级权限，设置里给不了，只能 `pm grant` |
-| `WRITE_SETTINGS` | 已有 `WRITE_SECURE_SETTINGS` 覆盖息屏与常亮 |
+| `WRITE_SETTINGS` | 已有 `WRITE_SECURE_SETTINGS`，目前只用来代拨 ADB；常亮不写系统设置 |
 | MediaProjection | 无障碍 `takeScreenshot` 已够用，每次会话授权太吵 |
 | `RECORD_AUDIO` / `CAMERA` / 位置 / 通讯录 / 日历 | 无用例 |
 | `BIND_DEVICE_ADMIN` | 无障碍 + 电源键已可锁屏 |

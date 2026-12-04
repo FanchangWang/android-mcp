@@ -19,6 +19,13 @@ class BridgeService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var screenLock: PowerManager.WakeLock? = null
 
+    /**
+     * 常亮只做两件事，都不写系统设置：
+     * 1) 短暂 SCREEN_BRIGHT 唤醒锁把屏幕点亮（厂商会释放长持锁，不能靠它守屏）；
+     * 2) 无障碍悬浮窗带 FLAG_KEEP_SCREEN_ON 持续守屏。
+     *
+     * 进程被杀 → 悬浮窗随服务一起消失 → 屏幕恢复按系统「息屏时间」自动锁屏。
+     */
     @Suppress("DEPRECATION")
     private fun applyKeepAwake() {
         val power = getSystemService(POWER_SERVICE) as? PowerManager ?: return
@@ -37,11 +44,9 @@ class BridgeService : Service() {
                 screenLock?.acquire(10_000L)
             }
             service?.setKeepScreenOn(true)
-            SettingsToggles.keepScreenOn(this)
         } else {
             if (screenLock?.isHeld == true) screenLock?.release()
             service?.setKeepScreenOn(false)
-            SettingsToggles.restoreScreen(this)
         }
     }
 
@@ -59,6 +64,8 @@ class BridgeService : Service() {
                 acquire()
             }
         }
+        // 旧版本改过系统「息屏时间 / 充电常亮」，这里还原一次；此后不再碰这两项。
+        SettingsToggles.restoreLegacyWrites(this)
         applyKeepAwake()
 
         val port = Prefs.port(this)
@@ -81,6 +88,8 @@ class BridgeService : Service() {
         discovery?.stop()
         server?.stop()
         serverInstance = null
+        // 停桥即撤掉常亮窗口，别等进程被回收。
+        BridgeAccessibilityService.get()?.setKeepScreenOn(false)
         if (wakeLock?.isHeld == true) wakeLock?.release()
         if (screenLock?.isHeld == true) screenLock?.release()
         super.onDestroy()

@@ -76,7 +76,7 @@
 | 方法 | 通道 | 返回 | 参数 | 作用 |
 |---|---|---|---|---|
 | `android_wake` | 两者（优先 adb） | `dict`（`channel`、`woke`） | （无） | 点亮屏幕 |
-| `android_keep_awake` | 两者（优先 a11y） | `dict`（`channel`、`keep_awake`、`detail`） | `enabled=True` | 屏幕常亮：桥用 wake lock，adb 用 `svc power stayon` |
+| `android_keep_awake` | a11y | `dict`（`channel`、`keep_awake`、`detail`） | `enabled=True` | 屏幕常亮：只开桥的无障碍悬浮窗，进程结束即恢复自动锁屏；不改系统设置 |
 | `android_unlock` | adb | `dict` | （无） | 解除锁屏；PIN 仍需人工 |
 | `android_notifications` | 两者（优先 a11y） | `dict`（`channel`、`items[]`） | `limit=20` | 最近通知：桥给结构化字段，adb 给纯文本 |
 | `android_logcat` | adb | `dict`（`artifact`、`lines`） | `lines=200`、`contains=None` | 取最近日志，可按子串过滤 |

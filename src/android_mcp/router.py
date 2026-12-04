@@ -1643,12 +1643,19 @@ class Router:
     def keep_awake(self, enabled: bool = True) -> dict[str, Any]:
         device = self.state()
         if (device.get("a11y") or {}).get("available") and self.bridge is not None:
-            # The APK holds a SCREEN_BRIGHT wake lock, so this works with ADB off.
+            # 只开关无障碍悬浮窗与短唤醒锁，不写系统设置；进程结束即恢复自动锁屏。
             detail = self.bridge.keep_awake(enabled)
             return ok(channel="a11y", keep_awake=enabled, detail=detail)
         if not (device.get("adb") or {}).get("available"):
             raise McpError(Reason.DEVICE_OFFLINE, "no channel to set keep-awake")
-        return ok(channel="adb", keep_awake=enabled, detail=self.adb_channel().keep_awake(enabled))
+        # ADB 下唯一的手段是 `svc power stayon`，它会改系统的「充电时不锁屏」，
+        # 属于不该替用户做的改动，所以这里直接拒绝。
+        raise McpError(
+            Reason.UNSUPPORTED,
+            "keep-awake needs the accessibility channel; the adb path would rewrite "
+            "stay_on_while_plugged_in (charging keep-screen-on)",
+            next_action="enable AndroidMcpBridge accessibility, or keep the screen on by hand",
+        )
 
     def unlock(self) -> dict[str, Any]:
         if not (self.state().get("adb") or {}).get("available"):

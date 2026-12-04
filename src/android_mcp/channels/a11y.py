@@ -182,6 +182,7 @@ class BridgeChannel:
         activity: str | None = None,
         action: str | None = None,
         data: str | None = None,
+        clear_top: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"package": package}
         if activity:
@@ -190,6 +191,10 @@ class BridgeChannel:
             payload["action"] = action
         if data:
             payload["data"] = data
+        if clear_top:
+            # 老版本桥不认识这个字段，会当没传（静默退化成普通启动），
+            # 所以调用方仍要自己校验落地页面。
+            payload["clear_top"] = True
         return self._post("/v1/launch", payload)
 
     def notifications(self, limit: int = 20) -> dict[str, Any]:

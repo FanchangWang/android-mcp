@@ -386,10 +386,13 @@ class HttpBridge(context: Context, private val port: Int) {
         val component = body.optString("component", "").trim()
         val action = body.optString("action", "").trim()
         val data = body.optString("data", "").trim()
+        // 清栈启动：任务里压在目标 Activity 之上的页面（H5、详情页）会被弹掉，
+        // 落地页面因此是确定的入口页，而不是"上次停在哪就是哪"。
+        val clearTop = body.optBoolean("clear_top", false)
 
         // 纯包名启动：走候选解析（快捷方式类 App 没有 launcher activity 也能起来）。
         if (component.isEmpty() && action.isEmpty() && data.isEmpty()) {
-            return Apps.launch(context, pkg)
+            return Apps.launch(context, pkg, clearTop = clearTop)
         }
 
         val intent = Intent()
@@ -408,6 +411,7 @@ class HttpBridge(context: Context, private val port: Int) {
             intent.setPackage(pkg)
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        if (clearTop) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         try {
             context.startActivity(intent)
         } catch (error: Exception) {
@@ -421,6 +425,7 @@ class HttpBridge(context: Context, private val port: Int) {
             .put("component", component)
             .put("action", action)
             .put("data", data)
+            .put("clear_top", clearTop)
     }
 
     /** GET /v1/apps?all=1&include_system=1&q=抖音&limit=50 */

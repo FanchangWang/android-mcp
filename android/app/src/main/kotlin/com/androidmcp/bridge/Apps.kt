@@ -93,7 +93,7 @@ object Apps {
     }
 
     /** 按包名启动；返回实际命中的组件与尝试过的候选，供 PC 记录。 */
-    fun launch(context: Context, packageName: String): JSONObject {
+    fun launch(context: Context, packageName: String, clearTop: Boolean = false): JSONObject {
         val candidates = candidates(context, packageName)
         if (candidates.isEmpty()) {
             throw IllegalStateException(
@@ -106,6 +106,7 @@ object Apps {
             attempts.put(describe(intent))
             try {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                if (clearTop) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 context.startActivity(intent)
                 return JSONObject()
                     .put("ok", true)
@@ -113,6 +114,7 @@ object Apps {
                     .put("component", describe(intent))
                     .put("attempts", attempts)
                     .put("rescued", attempts.length() > 1)
+                    .put("clear_top", clearTop)
             } catch (error: Exception) {
                 lastError = error.message ?: error.javaClass.simpleName
             }

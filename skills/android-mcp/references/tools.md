@@ -41,7 +41,7 @@
 | `android_scroll` | Scroll the current screen up (content forward) or down. | `direction`: str = `'up'`、`fraction`: float = `0.6`、`package`: str = `None` |
 | `android_app_list` | List apps. ADB returns package names; the accessibility bridge returns labels plus launchable components (desktop apps by default, query filters by label/package). | `include_system`: bool = `False`、`query`: str = `None` |
 | `android_app_info` | Version, target SDK, installer, code path and granted permissions of a package. | `package`: str |
-| `android_app_launch` | Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>. | `package`: str、`activity`: str = `None`、`action`: str = `None`、`data`: str = `None`、`component`: str = `None` |
+| `android_app_launch` | Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>. clear_top=True starts the target activity with FLAG_ACTIVITY_CLEAR_TOP, so pages stacked above it in the task are popped: use it when a relaunch must land on the entry screen instead of resuming an inner page. | `package`: str、`activity`: str = `None`、`action`: str = `None`、`data`: str = `None`、`component`: str = `None`、`clear_top`: bool = `False` |
 | `android_app_stop` | Stop an app. ADB force-stops the package; the accessibility bridge only kills background processes, so send key=home first. | `package`: str |
 | `android_app_install` | Install an APK from the host (ADB only). | `apk_path`: str |
 | `android_app_uninstall` | Uninstall a package (ADB only). | `package`: str |
@@ -272,9 +272,9 @@ Version, target SDK, installer, code path and granted permissions of a package.
 
 ### `android_app_launch`
 
-Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>.
+Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>. clear_top=True starts the target activity with FLAG_ACTIVITY_CLEAR_TOP, so pages stacked above it in the task are popped: use it when a relaunch must land on the entry screen instead of resuming an inner page.
 
-参数：`package`: str、`activity`: str = `None`、`action`: str = `None`、`data`: str = `None`、`component`: str = `None`
+参数：`package`: str、`activity`: str = `None`、`action`: str = `None`、`data`: str = `None`、`component`: str = `None`、`clear_top`: bool = `False`
 
 ### `android_app_stop`
 

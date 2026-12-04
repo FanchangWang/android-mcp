@@ -503,7 +503,7 @@ def android_app_info(package: str) -> Any:
 
 
 @server.tool(
-    description="Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>.",
+    description="Bring an app to the foreground through the selected channel. A bare package resolves launcher activities itself (shortcut-only apps included); action/data deliver a deep link (e.g. android.intent.action.VIEW + dragon8662shortcut://...); component is <pkg>/<activity>. clear_top=True starts the target activity with FLAG_ACTIVITY_CLEAR_TOP, so pages stacked above it in the task are popped: use it when a relaunch must land on the entry screen instead of resuming an inner page.",
     structured_output=False,
 )
 def android_app_launch(
@@ -512,8 +512,16 @@ def android_app_launch(
     action: str | None = None,
     data: str | None = None,
     component: str | None = None,
+    clear_top: bool = False,
 ) -> Any:
-    return _call("app_launch", package=package, activity=component or activity, action=action, data=data)
+    return _call(
+        "app_launch",
+        package=package,
+        activity=component or activity,
+        action=action,
+        data=data,
+        clear_top=clear_top,
+    )
 
 
 @server.tool(

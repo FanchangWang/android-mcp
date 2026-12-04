@@ -66,7 +66,7 @@
 |---|---|---|---|---|
 | `android_app_list` | 两者（`query` 优先 a11y） | `dict`（`apps[]`、`count`、`channel`、`note`） | `include_system=False`、`query=None` | 列应用：adb 只给包名，桥给标签与可启动组件（默认桌面应用，`query` 按标签/包名过滤） |
 | `android_app_info` | adb | `dict`（`info`） | `package`* | 版本、target SDK、安装来源、代码路径、已授权限 |
-| `android_app_launch` | 两者 | `dict`（`channel`、`detail`） | `package`*、`activity=None`、`action=None`、`data=None`、`component=None` | 把应用带到前台；裸包名自动解析启动器 Activity，`action/data` 走深链，`component` 为 `<pkg>/<activity>` |
+| `android_app_launch` | 两者 | `dict`（`channel`、`detail`） | `package`*、`activity=None`、`action=None`、`data=None`、`component=None`、`clear_top=False` | 把应用带到前台；裸包名自动解析启动器 Activity，`action/data` 走深链，`component` 为 `<pkg>/<activity>`；`clear_top=True` 清掉栈里压在目标 Activity 之上的页面（停在 H5/详情页时用它回到入口页） |
 | `android_app_stop` | 两者 | `dict`（`channel`、`package`、`detail`） | `package`* | 停止应用；adb 强停，桥只杀后台进程（先发 `key=home`） |
 | `android_app_install` | adb | `dict` | `apk_path`* | 从宿主机安装 APK |
 | `android_app_uninstall` | adb | `dict` | `package`* | 卸载包 |

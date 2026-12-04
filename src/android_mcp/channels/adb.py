@@ -371,6 +371,7 @@ class AdbChannel:
         activity: str | None = None,
         action: str | None = None,
         data: str | None = None,
+        clear_top: bool = False,
     ) -> dict[str, Any]:
         component = ""
         if activity:
@@ -384,6 +385,9 @@ class AdbChannel:
                         break
             except McpError:
                 component = ""
+        # `am start` 的 --activity-clear-top 只加 flag 不换启动模式，
+        # 目标 Activity 在栈里时把它之上的页面弹掉，栈里没有则等同普通启动。
+        flags = ["--activity-clear-top"] if clear_top else []
         if action or data:
             if not component:
                 # `am start -a X <package>` 会把包名当 Intent URI，几乎必然报错或
@@ -394,7 +398,7 @@ class AdbChannel:
                     next_action="pass activity=<Activity>, or drop action/data and launch by package",
                     channel="adb",
                 )
-            parts = ["am", "start", "-W"]
+            parts = ["am", "start", "-W", *flags]
             if action:
                 parts += ["-a", shlex.quote(action)]
             if data:
@@ -402,13 +406,23 @@ class AdbChannel:
             parts += ["-n", shlex.quote(component)]
             output = self.shell_line(" ".join(parts))
         elif component:
-            output = self.shell_line(f"am start -W -n {shlex.quote(component)}")
+            output = self.shell_line(" ".join(["am", "start", "-W", *flags, "-n", shlex.quote(component)]))
         else:
+            # monkey 起应用时给不了 Intent flag，clear_top 只能作废并显式说明。
             output = self.shell("monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
         if "Error" in output and "Warning" not in output:
             raise McpError(Reason.NOT_FOUND, output.strip(), channel="adb")
         package_now, _ = self.foreground()
-        return {"component": component, "package": package_now, "output": output.strip()}
+        applied = bool(clear_top and component)
+        detail: dict[str, Any] = {
+            "component": component,
+            "package": package_now,
+            "output": output.strip(),
+            "clear_top": applied,
+        }
+        if clear_top and not applied:
+            detail["note"] = "no component resolved, monkey launch cannot set FLAG_ACTIVITY_CLEAR_TOP"
+        return detail
 
     def stop(self, package: str) -> str:
         return self.shell("am", "force-stop", package).strip()

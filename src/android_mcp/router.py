@@ -1591,16 +1591,24 @@ class Router:
         activity: str | None = None,
         action: str | None = None,
         data: str | None = None,
+        clear_top: bool = False,
     ) -> dict[str, Any]:
+        """把应用带到前台。clear_top=True 时清掉任务栈里压在目标 Activity 之上的页面。
+
+        App 停在 H5/详情页时，普通启动只会把任务提到前台，画面还是原来那页；
+        需要"从头开始"的任务用 clear_top，才拿得到确定性的首页。
+        """
         chosen, _profile = self._select(package)
         if chosen == "a11y":
             assert self.bridge is not None
-            result = self.bridge.launch(package, activity=activity, action=action, data=data)
-            return ok(channel="a11y", package=package, detail=result)
+            result = self.bridge.launch(
+                package, activity=activity, action=action, data=data, clear_top=clear_top
+            )
+            return ok(channel="a11y", package=package, clear_top=clear_top, detail=result)
         if not (self.state().get("adb") or {}).get("available"):
             raise McpError(Reason.ADB_REQUIRED, "launch needs adb or the bridge")
-        result = self.adb_channel().launch(package, activity, action=action, data=data)
-        return ok(channel="adb", package=package, detail=result)
+        result = self.adb_channel().launch(package, activity, action=action, data=data, clear_top=clear_top)
+        return ok(channel="adb", package=package, clear_top=clear_top, detail=result)
 
     def app_stop(self, package: str) -> dict[str, Any]:
         self._guard(package)

@@ -51,7 +51,9 @@ class Discovery(context: Context, private val port: Int) {
         val info = NsdServiceInfo().apply {
             serviceName = "android-mcp-" + Prefs.id(context)
             serviceType = SERVICE_TYPE
-            setPort(port)
+            // 必须写 this@Discovery.port：apply 的接收者是 NsdServiceInfo，裸写 port 会解析成
+            // 它自己的 port 属性（默认 0），registerService 随即抛 IllegalArgumentException("Invalid port number")。
+            setPort(this@Discovery.port)
         }
         try {
             val service = BridgeAccessibilityService.get()
@@ -75,7 +77,7 @@ class Discovery(context: Context, private val port: Int) {
                 val retry = NsdServiceInfo().apply {
                     serviceName = "android-mcp-" + Prefs.id(context) + "-" + (System.currentTimeMillis() % 1000)
                     serviceType = SERVICE_TYPE
-                    setPort(port)
+                    setPort(this@Discovery.port)
                 }
                 try {
                     retry.setAttribute("id", Prefs.id(context))

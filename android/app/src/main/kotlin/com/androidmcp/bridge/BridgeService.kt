@@ -21,10 +21,11 @@ class BridgeService : Service() {
 
     /**
      * 常亮只做两件事，都不写系统设置：
-     * 1) 短暂 SCREEN_BRIGHT 唤醒锁把屏幕点亮（厂商会释放长持锁，不能靠它守屏）；
-     * 2) 无障碍悬浮窗带 FLAG_KEEP_SCREEN_ON 持续守屏。
+     * 1) 长持 SCREEN_BRIGHT 唤醒锁（进程死即释放，系统随即按息屏时间锁屏）；
+     * 2) 无障碍悬浮窗带 FLAG_KEEP_SCREEN_ON 作为第二道保险。
      *
-     * 进程被杀 → 悬浮窗随服务一起消失 → 屏幕恢复按系统「息屏时间」自动锁屏。
+     * 实测 HyperOS：1×1 悬浮窗的 KEEP_SCREEN_ON 不会被 WMS 记成 hold-screen（mHoldScreenWindow
+     * 一直是 null），只靠它守不住屏幕，所以唤醒锁是主要手段。
      */
     @Suppress("DEPRECATION")
     private fun applyKeepAwake() {
@@ -39,10 +40,7 @@ class BridgeService : Service() {
                     "androidmcp:screen",
                 ).apply { setReferenceCounted(false) }
             }
-            if (screenLock?.isHeld == false) {
-                // 短暂持有只为点亮屏幕，常亮交给下面的悬浮窗。
-                screenLock?.acquire(10_000L)
-            }
+            if (screenLock?.isHeld == false) screenLock?.acquire()
             service?.setKeepScreenOn(true)
         } else {
             if (screenLock?.isHeld == true) screenLock?.release()

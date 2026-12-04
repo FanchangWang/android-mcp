@@ -1638,6 +1638,14 @@ class Router:
             assert self.bridge is not None
             self.bridge.wake()
             return ok(channel="a11y", woke=True)
+        # 无障碍断开时桥仍然可用：APK 用短时唤醒锁点亮屏幕，不需要无障碍。
+        if self.bridge is not None:
+            try:
+                detail = self.bridge.wake()
+            except McpError:
+                detail = None
+            if detail is not None:
+                return ok(channel="a11y", woke=True, detail=detail)
         raise McpError(Reason.DEVICE_OFFLINE, "no channel to wake the device")
 
     def keep_awake(self, enabled: bool = True) -> dict[str, Any]:

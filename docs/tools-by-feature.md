@@ -20,7 +20,7 @@
 | `android_bridge_devices` | a11y(HTTP) | `dict`（`count`、`devices[]`，含 `entry_id`） | （无） | 列手机上已配对的电脑 |
 | `android_bridge_revoke` | a11y(HTTP) | `dict`（`removed`、`entry_id`、`all`） | `entry_id=None`、`all_devices=False` | 按 `entry_id` 撤销一台，或 `all_devices=true` 全部撤销 |
 | `android_channel_state` | 两者 | `dict`（`adb`、`a11y`、`adb_enabled`、`foreground`、`screen`） | （无） | 报告 adb 可用性、桥可用性、`adb_enabled`、屏幕与前台应用 |
-| `android_set_adb_enabled` | 两者（优先 a11y） | `dict`（`channel`、`applied`、`detail`） | `enabled`* | 开关 USB 调试：优先走桥（需 WRITE_SECURE_SETTINGS），否则 adb shell（关掉后无法自己再打开） |
+| `android_set_adb_enabled` | 两者（优先 a11y） | `dict`（`channel`、`applied`、`detail`） | `enabled`* | 开关调试：走桥时同时写 `adb_enabled` 与 `adb_wifi_enabled`（需 WRITE_SECURE_SETTINGS）；无线 adbd 是否真起来还要看「无线调试」开关 |
 
 ## 2. 权限与授权（4 个）
 

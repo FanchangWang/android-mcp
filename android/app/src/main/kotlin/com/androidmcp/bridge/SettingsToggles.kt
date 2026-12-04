@@ -47,6 +47,11 @@ object SettingsToggles {
         }
     }
 
+    /**
+     * USB 调试与无线调试是两个开关：`ADB_ENABLED` 只管 USB，无限调试要看 `adb_wifi_enabled`。
+     * 只写前者时 `adb connect` 一定失败，所以两个一起写。
+     * 这里是唯一允许写 settings 的工具：它就是这两个开关本身，不属于「替用户改系统设置」。
+     */
     fun setAdbEnabled(context: Context, enabled: Boolean): JSONObject {
         val result = JSONObject()
         if (!canWriteSecureSettings(context)) {
@@ -55,13 +60,18 @@ object SettingsToggles {
         val value = if (enabled) 1 else 0
         try {
             Settings.Global.putInt(context.contentResolver, Settings.Global.ADB_ENABLED, value)
+            Settings.Global.putInt(context.contentResolver, KEY_ADB_WIFI_ENABLED, value)
         } catch (error: SecurityException) {
             return result.put("ok", false).put("error", "SecurityException: ${error.message}")
         }
-        val current = Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, -1)
+        val adb = Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, -1)
+        val wifi = Settings.Global.getInt(context.contentResolver, KEY_ADB_WIFI_ENABLED, -1)
         return result
-            .put("ok", current == value)
-            .put("value", current)
+            .put("ok", adb == value)
+            .put("value", adb)
+            .put("wifi", wifi)
             .put("requested", enabled)
     }
+
+    private const val KEY_ADB_WIFI_ENABLED = "adb_wifi_enabled"
 }

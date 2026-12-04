@@ -253,6 +253,7 @@ class HttpBridge(context: Context, private val port: Int) {
             .put("package", service?.foregroundPackage() ?: "")
             .put("activity", if (activityClass.endsWith("Activity")) activityClass else "")
             .put("adbEnabled", adbEnabled())
+            .put("adbWifiEnabled", adbWifiEnabled())
             .put("gate", Permissions.gate(context))
             .put("muted", AudioControl.muted(context))
             .put("tapDurationMs", 100)
@@ -448,9 +449,11 @@ class HttpBridge(context: Context, private val port: Int) {
     }
 
     private fun wake(): JSONObject {
-        val service = requireService()
-        if (!service.wake()) throw IllegalStateException("cannot acquire a wake lock")
-        return JSONObject().put("ok", true)
+        // 无障碍断开（息屏、被 force-stop 后常见）时用唤醒锁兜底，否则手机再也点不亮。
+        val service = BridgeAccessibilityService.get()
+        if (service != null && service.wake()) return JSONObject().put("ok", true).put("channel", "a11y")
+        if (!ScreenPower.wake(context)) throw IllegalStateException("cannot acquire a wake lock")
+        return JSONObject().put("ok", true).put("channel", "wakelock")
     }
 
     private fun keepAwake(request: Request): JSONObject {
@@ -693,6 +696,12 @@ class HttpBridge(context: Context, private val port: Int) {
 
     private fun adbEnabled(): Boolean = try {
         Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+    } catch (ignored: Exception) {
+        false
+    }
+
+    private fun adbWifiEnabled(): Boolean = try {
+        Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) == 1
     } catch (ignored: Exception) {
         false
     }

@@ -108,12 +108,14 @@ Reinstall 之后 `enabled_accessibility_services` 会被清空，HTTP 服务也�
 
 桥侧两层，都不写系统设置（不涉及 ADB）：
 
-1. 短时 `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` 点亮屏幕（厂商会释放长持锁，不能指望它守屏）；
-2. 1×1 不可触摸的 `TYPE_ACCESSIBILITY_OVERLAY` 窗口带 `FLAG_KEEP_SCREEN_ON`（厂商省电策略认这个）。
+1. 长持 `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP`（`androidmcp:screen`）——这是守屏的主力，进程死则系统自动释放；
+2. 1×1 不可触摸的 `TYPE_ACCESSIBILITY_OVERLAY` 窗口带 `FLAG_KEEP_SCREEN_ON`，作为第二道保险。
 
-常亮的生命周期 = 桥进程的生命周期：手动杀掉 App / 系统回收进程，悬浮窗随之消失，屏幕立刻回到系统的「息屏时间」自动锁屏。**不要**改 `screen_off_timeout` 或 `stay_on_while_plugged_in`——那是替用户改全局设置，现在已经去掉，旧版本写过的那两项会在启动时还原一次。
+实测 HyperOS 上第 2 条不生效：那个 1×1 窗口的 `FLAG_KEEP_SCREEN_ON` 不会被 WMS 记成 hold-screen（`dumpsys window` 里 `mHoldScreenWindow=null`），只靠它屏幕仍按 1 分钟熄。所以守屏必须以唤醒锁为主。
 
-MCP 侧在触屏类工具前也会先查屏幕状态并唤醒（`ANDROID_AUTO_WAKE=0` 可关）。安全锁屏不去猜，直接返回 `locked` + `next_action`。
+常亮的生命周期 = 桥进程的生命周期：手动杀掉 App / 系统回收进程，唤醒锁随之释放、悬浮窗消失，屏幕回到系统的「息屏时间」自动锁屏。**不要**改 `screen_off_timeout` 或 `stay_on_while_plugged_in`——那是替用户改全局设置，现在已去掉，旧版本写过的那两项会在启动时还原一次。
+
+用户主动按电源键熄屏时不自动点亮（尊重手动操作），要亮屏由 MCP 在触屏类工具前先查状态并唤醒（`ANDROID_AUTO_WAKE=0` 可关）。唤醒**不依赖无障碍**：无障碍断开（息屏、被 force-stop）时桥进程用 10 秒唤醒锁点亮屏幕，否则会出现「点不亮又连不上 adb」的死局。安全锁屏不去猜，直接返回 `locked` + `next_action`。
 
 ## 6. 装机与重装的后果
 
